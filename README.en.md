@@ -3,7 +3,7 @@
 [简体中文](README.md) | **English**
 
 > [!WARNING]
-> This mod is at a **very early testing stage** and certainly has bugs nobody has found yet.
+> This mod is released as 1.0.0 but is still being improved, so bugs are possible.
 > If you hit one, please open an issue or send a PR — vibe-coded PRs are welcome too.
 >
 > This project **contains AI-generated content**.
