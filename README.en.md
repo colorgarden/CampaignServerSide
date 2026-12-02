@@ -375,7 +375,7 @@ Saves live in `config/saves/sector-<planet>-<id>.msav`; sector economy data is p
 
 ## 10. Known limitations
 
-- Pre-release; **save compatibility is not guaranteed**
+- Save compatibility is only guaranteed within the same major version; back up `config/saves/` before upgrading across versions
 - Production/export statistics of a sector that is not loaded stay at the values from when it was last left (vanilla behaviour)
 - World processors only run in the loaded sector (vanilla behaviour)
 - The client HUD shows `TPS 1` permanently: vanilla puts `Core.graphics.getFramesPerSecond()` into the state snapshot and that value is fixed at 1 on a headless server; unrelated to this plugin
