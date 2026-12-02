@@ -14,7 +14,7 @@
 
 **玩家使用原版客户端即可加入，不需要安装任何模组。** 需要程序化调用的客户端模组可选用自定义协议（见 [`PROTOCOL.md`](PROTOCOL.md)）。
 
-- 当前版本：**0.0.5.1-beta**（[发布页](https://github.com/colorgarden/CampaignServerSide/releases/tag/v0.0.5.1-beta)）
+- 当前版本：**1.0.0**（[发布页](https://github.com/colorgarden/CampaignServerSide/releases/tag/v1.0.0)）
 - 运行环境：Mindustry **v160.x** 专用服务器（`server-release.jar`），**Java 17+**
 - 许可证：**AGPL-3.0-or-later**（见 [`LICENSE`](LICENSE)）
 

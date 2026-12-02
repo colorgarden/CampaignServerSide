@@ -14,7 +14,7 @@ The vanilla campaign lives on the client: sector maps, launch pad wiring, the pl
 
 **Players join with an unmodified client.** Client mods that want programmatic access can use the optional protocol (see [`PROTOCOL.md`](PROTOCOL.md)).
 
-- Version: **0.0.5.1-beta** ([release](https://github.com/colorgarden/CampaignServerSide/releases/tag/v0.0.5.1-beta))
+- Version: **1.0.0** ([release](https://github.com/colorgarden/CampaignServerSide/releases/tag/v1.0.0))
 - Runtime: Mindustry **v160.x** dedicated server (`server-release.jar`), **Java 17+**
 - License: **AGPL-3.0-or-later** (see [`LICENSE`](LICENSE))
 
