@@ -46,10 +46,14 @@ public class VoteMenu{
     private static int mainId = -1, listId = -1, confirmId = -1, voteId = -1, searchId = -1;
     private static int difficultyId = -1, rulesId = -1;
     private static int waveSkipId = -1, waveSkipInputId = -1;
+    /** Sub-menu that lists the tech tree roots so the player picks one instead of cycling. */
+    private static int treeId = -1;
     private static boolean available;
 
     private static final ObjectMap<Player, ListState> listStates = new ObjectMap<>();
     private static final ObjectMap<Player, Pending> pending = new ObjectMap<>();
+    /** The list a player was on when they opened the tech tree picker. */
+    private static final ObjectMap<Player, ListState> treePickStates = new ObjectMap<>();
 
     /** Which list a player is looking at, and which page. */
     private static class ListState{
@@ -59,6 +63,10 @@ public class VoteMenu{
         boolean showAll;
         /** Sector picker only: list numbered sectors as well. */
         boolean numbered;
+        /** Research picker only: which tech tree root the list is limited to, null for all of them. */
+        mindustry.content.TechTree.TechNode tree;
+        /** Sector picker only: list this planet when the player arrived from the planet picker. */
+        mindustry.type.Planet planet;
         /** True when this state belongs to the "nothing to pick" page. */
         boolean placeholder;
         Seq<String> entries = new Seq<>();
@@ -123,6 +131,7 @@ public class VoteMenu{
             searchId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onSearch(p, s)));
             difficultyId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onDifficulty(p, o)));
             rulesId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onRules(p, o)));
+            treeId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onTreePick(p, o)));
             waveSkipId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onWaveSkip(p, o)));
             waveSkipInputId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onWaveSkipInput(p, s)));
             available = true;
@@ -397,13 +406,33 @@ public class VoteMenu{
     }
 
     private static void showList(Player player, CampaignVote.Kind kind, String query, int page, boolean showAll){
+        showList(player, kind, query, page, showAll, null, null);
+    }
+
+    /**
+     * @param tree research picker only: limit the list to one tech tree root, null for all of them.
+     *             Mirrors the vanilla research dialog, which switches between {@code TechTree.roots}
+     *             because a mod can ship trees whose roots are not attached to any planet.
+     */
+    private static void showList(Player player, CampaignVote.Kind kind, String query, int page, boolean showAll,
+                                 @Nullable mindustry.content.TechTree.TechNode tree){
+        showList(player, kind, query, page, showAll, tree, null);
+    }
+
+    /**
+     * @param planet sector picker only: list this planet instead of the one being played. The planet
+     *               picker hands its choice over here, so a player picks the planet first and the exact
+     *               sector second, instead of jumping straight into that planet's last-played sector.
+     */
+    private static void showList(Player player, CampaignVote.Kind kind, String query, int page, boolean showAll,
+                                 @Nullable mindustry.content.TechTree.TechNode tree, @Nullable mindustry.type.Planet planet){
         if(!available || player == null || player.con == null) return;
 
         //the category picker stays open underneath otherwise
         hide(player, mainId);
 
         boolean numbered = kind == CampaignVote.Kind.sector && numberedView.get(player, false);
-        Seq<String> found = CampaignVote.search(kind, query, 200, showAll, numbered);
+        Seq<String> found = CampaignVote.search(kind, query, 200, showAll, numbered, tree, planet);
         if(found.isEmpty()){
             //never close the menu here: the filters have to stay usable so the prerequisites of
             //locked entries can be inspected
@@ -421,6 +450,8 @@ public class VoteMenu{
         state.page = current;
         state.showAll = showAll;
         state.numbered = numbered;
+        state.tree = tree;
+        state.planet = planet;
         state.entries = found;
         listStates.put(player, state);
 
@@ -449,6 +480,15 @@ public class VoteMenu{
             extra = 1;
         }
 
+        //research picker only: opens a sub-menu with every tree, like the vanilla research dialog.
+        //Cycling through them in place was confusing, and a single root has nothing to switch to.
+        int treeRow = -1;
+        if(kind == CampaignVote.Kind.research && treeSwitchable()){
+            treeRow = rows.size;
+            String treeLabel = tree == null ? I18n.get("campaign.menu.tech-tree-none") : tree.localizedName();
+            rows.add(new String[]{I18n.get("campaign.menu.tech-tree", treeLabel)});
+        }
+
         rows.add(new String[]{I18n.get("campaign.menu.prev"), I18n.get("campaign.menu.next")});
         rows.add(new String[]{I18n.get("campaign.menu.search"),
             I18n.get(showAll ? "campaign.menu.show-ready" : "campaign.menu.show-all")});
@@ -460,6 +500,67 @@ public class VoteMenu{
 
         Call.followUpMenu(player.con, listId, I18n.get("campaign.menu.list-title"), message,
             rows.toArray(String[].class));
+    }
+
+    // ---------------------------------------------------------------- tech tree picker
+
+    /**
+     * Lists every tech tree root so the player picks one directly.
+     *
+     * <p>The vanilla research dialog does the same: it lists {@code TechTree.roots} as buttons rather
+     * than cycling through them. Cycling in place gave no feedback about what the next press would
+     * select, and an extra "all trees" entry made the list harder to reason about.</p>
+     */
+    private static void openTreePick(Player player, ListState state){
+        if(!available || player == null || player.con == null) return;
+
+        hide(player, listId);
+        hide(player, treeId);
+
+        Seq<mindustry.content.TechTree.TechNode> roots = mindustry.content.TechTree.roots;
+
+        Seq<String[]> rows = new Seq<>();
+        for(int i = 0; i < roots.size; i++){
+            mindustry.content.TechTree.TechNode node = roots.get(i);
+            String mark = node == state.tree ? " [green]>[]" : "";
+            rows.add(new String[]{node.localizedName() + mark});
+        }
+        rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
+
+        treePickStates.put(player, state);
+        Call.followUpMenu(player.con, treeId, I18n.get("campaign.menu.tech-tree-title"),
+            I18n.get("campaign.menu.tech-tree-message"), rows.toArray(String[].class));
+    }
+
+    private static void onTreePick(Player player, int option){
+        if(option < 0 || player == null || player.con == null) return;
+
+        ListState state = treePickStates.get(player);
+        if(state == null){
+            hide(player, treeId);
+            return;
+        }
+
+        Seq<mindustry.content.TechTree.TechNode> roots = mindustry.content.TechTree.roots;
+        if(option < roots.size){
+            treePickStates.remove(player);
+            hide(player, treeId);
+            showList(player, state.kind, state.query, 0, state.showAll, roots.get(option));
+        }else if(option == roots.size){
+            treePickStates.remove(player);
+            hide(player, treeId);
+            //back returns to the list it came from, keeping the current tree filter
+            showList(player, state.kind, state.query, state.page, state.showAll, state.tree);
+        }else{
+            treePickStates.remove(player);
+            hide(player, treeId);
+            listStates.remove(player);
+        }
+    }
+
+    /** @return true when more than one tech tree root is available ({@code ResearchDialog}'s condition). */
+    private static boolean treeSwitchable(){
+        return mindustry.content.TechTree.roots.size > 1;
     }
 
     private static void showList(Player player, CampaignVote.Kind kind, String query, int page){
@@ -528,6 +629,19 @@ public class VoteMenu{
             //entries are "显示名 (id)"; the id inside the parentheses is what the resolver accepts
             String target = inside(label);
 
+            //planet picker: do not jump into the planet straight away. List its sectors so the player
+            //picks the exact one - a planet's "last played" sector is often not the one they want, and a
+            //mod planet may gate its start sector behind a prerequisite on another planet.
+            if(state.kind == CampaignVote.Kind.planet){
+                mindustry.type.Planet chosen = top.colorgarden.core.SectorService.planetByName(target);
+                if(chosen == null){
+                    player.sendMessage(I18n.get("campaign.planet.invalid", target));
+                    return;
+                }
+                showList(player, CampaignVote.Kind.sector, "", 0, state.showAll, null, chosen);
+                return;
+            }
+
             //a locked sector must not even reach the confirm page: say what is missing and stay in the
             //list, otherwise "show all" would look like every sector is selectable
             if(state.kind == CampaignVote.Kind.sector
@@ -548,20 +662,25 @@ public class VoteMenu{
         }
 
         int extra = state.kind == CampaignVote.Kind.sector ? 1 : 0;
+        //the research list may carry a tech-tree switch row right after the entries
+        boolean hasTreeRow = state.kind == CampaignVote.Kind.research && treeSwitchable();
+        int treeOffset = hasTreeRow ? 1 : 0;
 
         if(extra > 0 && option == shown){
             numberedView.put(player, !state.numbered);
             showList(player, state.kind, state.query, 0, state.showAll);
-        }else if(option == shown + extra){
-            showList(player, state.kind, state.query, state.page - 1, state.showAll);
-        }else if(option == shown + extra + 1){
-            showList(player, state.kind, state.query, state.page + 1, state.showAll);
-        }else if(option == shown + extra + 2){
+        }else if(hasTreeRow && option == shown + extra){
+            openTreePick(player, state);
+        }else if(option == shown + extra + treeOffset){
+            showList(player, state.kind, state.query, state.page - 1, state.showAll, state.tree);
+        }else if(option == shown + extra + treeOffset + 1){
+            showList(player, state.kind, state.query, state.page + 1, state.showAll, state.tree);
+        }else if(option == shown + extra + treeOffset + 2){
             Call.textInput(player.con, searchId, I18n.get("campaign.menu.search-title"),
                 I18n.get("campaign.menu.search-message"), 32, state.query, false);
-        }else if(option == shown + extra + 3){
-            showList(player, state.kind, state.query, 0, !state.showAll);
-        }else if(option == shown + extra + 4){
+        }else if(option == shown + extra + treeOffset + 3){
+            showList(player, state.kind, state.query, 0, !state.showAll, state.tree);
+        }else if(option == shown + extra + treeOffset + 4){
             hide(player, listId);
             openMain(player);
         }else{
@@ -626,7 +745,13 @@ public class VoteMenu{
     /** Returns the player to the list they picked from, or to the vote main menu. */
     private static void reopen(Player player, Pending entry){
         if(entry.fromList){
-            showList(player, entry.kind, entry.query, entry.page, entry.showAll);
+            //the tech-tree filter has to survive a round trip through the confirm page
+            mindustry.content.TechTree.TechNode tree = null;
+            if(entry.kind == CampaignVote.Kind.research){
+                ListState remembered = listStates.get(player);
+                tree = remembered == null ? null : remembered.tree;
+            }
+            showList(player, entry.kind, entry.query, entry.page, entry.showAll, tree);
         }else{
             openMain(player);
         }

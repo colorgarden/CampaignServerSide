@@ -128,6 +128,27 @@ public class CampaignVote{
 
     /** @param includeNumbered also list sectors that have no preset (the "#175" entries). */
     public static Seq<String> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked, boolean includeNumbered){
+        return search(kind, query, limit, includeBlocked, includeNumbered, null, null);
+    }
+
+    /**
+     * @param tree research picker only: limit the list to this tech tree root, null for every tree.
+     *             A mod can ship several trees whose roots are not attached to a planet, so the
+     *             vanilla research dialog lets the player switch between {@code TechTree.roots};
+     *             this mirrors that.
+     */
+    public static Seq<String> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked,
+                                     boolean includeNumbered, @Nullable TechNode tree){
+        return search(kind, query, limit, includeBlocked, includeNumbered, tree, null);
+    }
+
+    /**
+     * @param searchPlanet sector picker only: list the sectors of this planet instead of the one being
+     *                     played. The planet picker hands the chosen planet over this way, so a player
+     *                     picks the planet first and the exact sector second.
+     */
+    public static Seq<String> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked,
+                                     boolean includeNumbered, @Nullable TechNode tree, @Nullable Planet searchPlanet){
         Seq<String> out = new Seq<>();
         String needle = query == null ? "" : query.trim().toLowerCase();
         CampaignConfig config = CampaignConfig.data();
@@ -155,7 +176,15 @@ public class CampaignVote{
         if(kind == Kind.research){
             Planet planet = SectorService.planet();
 
-            for(TechNode node : mindustry.content.TechTree.all){
+            //a mod may ship trees whose roots never set planet, so the list can be limited to one root
+            Seq<TechNode> nodes = new Seq<>();
+            if(tree == null){
+                nodes.addAll(mindustry.content.TechTree.all);
+            }else{
+                tree.each(nodes::add);
+            }
+
+            for(TechNode node : nodes){
                 UnlockableContent content = node.content;
                 if(content == null || content.unlocked()) continue;
                 //sector presets are unlocked by playing, not by research
@@ -195,7 +224,7 @@ public class CampaignVote{
 
         //sector votes target the named sector presets of the current planet only,
         //and never the sector that is already being played
-        Planet currentPlanet = SectorService.planet();
+        Planet currentPlanet = searchPlanet != null ? searchPlanet : SectorService.planet();
         if(currentPlanet == null) return out;
 
         Sector playing = SectorService.current();

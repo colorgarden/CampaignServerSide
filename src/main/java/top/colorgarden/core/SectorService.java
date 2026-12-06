@@ -105,13 +105,22 @@ public class SectorService{
         return Planets.serpulo;
     }
 
-    /** @return every planet that can host a campaign (has sectors and a tech tree). */
+    /**
+     * @return every planet that can host a campaign.
+     *
+     * <p>Vanilla ties a planet to a tech tree through {@code Planet#techTree}, which
+     * {@code Planet#init} resolves with {@code TechTree.roots.find(n -> n.planet == this)}. A mod can
+     * ship several tech trees whose roots never set {@code planet}, so its planets end up with a null
+     * {@code techTree} while still being fully playable — the vanilla research dialog copes by listing
+     * {@code TechTree.roots} directly and switching between them. Requiring a tech tree here would hide
+     * those planets entirely, so a planet with sectors that vanilla marks {@code accessible} counts.</p>
+     */
     public static Seq<Planet> planets(){
         Seq<Planet> result = new Seq<>();
         for(Planet planet : content.planets()){
-            if(planet != null && planet.sectors != null && planet.sectors.size > 0 && planet.techTree != null){
-                result.add(planet);
-            }
+            if(planet == null || planet.sectors == null || planet.sectors.size == 0) continue;
+            //placeholder planets ship a single empty sector and are never accessible
+            if(planet.techTree != null || planet.accessible) result.add(planet);
         }
         return result;
     }
@@ -172,6 +181,38 @@ public class SectorService{
             }
         }
         return cleared;
+    }
+
+    /**
+     * @return the registered {@link SectorPreset} for this sector, which may differ from
+     *         {@code sector.preset}.
+     *
+     * <p>A mod can rebuild a planet's sector list and drop a copy of the preset onto the slot; the copy
+     * loses the {@code techNode} that the registered content object still has. Reading
+     * {@code sector.preset} alone then makes an ordinary named sector look like a bare numbered slot
+     * (its {@code localizedName} equals its {@code name}), so the pickers hide it. The copy is only
+     * trusted when nothing is registered under its name, which is what a genuinely numbered or
+     * community-submitted slot looks like.</p>
+     */
+    public static @Nullable SectorPreset presetOf(@Nullable Sector sector){
+        if(sector == null) return null;
+
+        SectorPreset own = sector.preset;
+        if(own != null && own.techNode != null) return own;
+
+        //the registered object wins: it carries the tech node the pickers and the unlock rules need
+        for(SectorPreset candidate : content.sectors()){
+            if(candidate != null && candidate.planet == sector.planet && candidate.sector == sector){
+                return candidate;
+            }
+        }
+
+        //fall back to a name match, which also covers a copy that kept only the name
+        if(own != null){
+            SectorPreset byName = content.sector(own.name);
+            if(byName != null && byName.planet == sector.planet) return byName;
+        }
+        return own;
     }
 
     /** @return every sector preset that belongs to this planet. */
@@ -535,7 +576,7 @@ public class SectorService{
         if(sector.isShielded()) return false;
         if(sector.hasBase() || sector.id == planet.startSector) return true;
 
-        SectorPreset preset = sector.preset;
+        SectorPreset preset = presetOf(sector);
         //PlanetDialog#isLocked: a preset with an unlock node cannot be played until it is unlocked,
         //which for sector presets means its SectorComplete objective (the gate sector) is met.
         //canSelect() alone is only about picking the sector in the planet view, not about playing it.
@@ -561,7 +602,7 @@ public class SectorService{
      */
     public static boolean isNumbered(@Nullable Sector sector){
         if(sector == null) return false;
-        mindustry.type.SectorPreset preset = sector.preset;
+        mindustry.type.SectorPreset preset = presetOf(sector);
         if(preset == null) return true;
         if(preset.techNode != null) return false;
 
@@ -646,8 +687,9 @@ public class SectorService{
 
         //a preset sector is gated by its tech node; that is the real reason, the launch route is only
         //how you get there once it is unlocked
-        if(target.preset != null){
-            Seq<String> missing = ResearchService.missingObjectives(target.preset.techNode);
+        SectorPreset registeredPreset = presetOf(target);
+        if(registeredPreset != null){
+            Seq<String> missing = ResearchService.missingObjectives(registeredPreset.techNode);
             if(!missing.isEmpty()){
                 return I18n.get("campaign.hint.missing", missing.toString(", "));
             }
@@ -763,7 +805,14 @@ public class SectorService{
         return fallback;
     }
 
-    /** Throws when the origin sector cannot supply the configured launch cargo. */
+    /**
+     * Throws when the origin sector cannot pay for the launch.
+     *
+     * <p>Vanilla charges twice ({@code PlanetDialog#launch}): {@code loadout.requirements()} for the
+     * blocks the blueprint places, then {@code universe.getLaunchResources()} for the carried cargo.
+     * Requiring only the cargo let a launch place an expensive blueprint for free, and a blueprint of
+     * a modded core — those often declare no requirements at all — silently cost nothing.</p>
+     */
     private static void requireCargo(@Nullable Sector origin, Sector target) throws CampaignException{
         if(origin == null || origin == target) return;
         //planets that do not allow a launch loadout (Erekir) never carry core items, so demanding
@@ -771,14 +820,24 @@ public class SectorService{
         if(!target.allowLaunchLoadout()) return;
         if(!needsGeneration(target) && target.hasBase()) return;
 
-        arc.struct.Seq<mindustry.type.ItemStack> cargo = LaunchCargo.current();
-        if(cargo.isEmpty()) return;
-
         Seq<String> missing = new Seq<>();
-        for(mindustry.type.ItemStack stack : cargo){
-            int have = origin.info == null ? 0 : origin.info.items.get(stack.item);
+
+        //the blueprint's own blocks first, exactly like vanilla
+        mindustry.type.ItemSeq blueprintCost = LaunchCargo.requirements();
+        for(mindustry.type.ItemStack stack : blueprintCost.toArray()){
+            int have = LaunchCargo.available(stack.item);
             if(have < stack.amount){
                 missing.add(stack.item.localizedName + " " + have + "/" + stack.amount);
+            }
+        }
+
+        arc.struct.Seq<mindustry.type.ItemStack> cargo = LaunchCargo.current();
+        for(mindustry.type.ItemStack stack : cargo){
+            int have = LaunchCargo.available(stack.item);
+            //the blueprint already consumed part of the stock, so the cargo needs what is left
+            int spent = blueprintCost.get(stack.item);
+            if(have - spent < stack.amount){
+                missing.add(stack.item.localizedName + " " + Math.max(0, have - spent) + "/" + stack.amount);
             }
         }
 
@@ -968,6 +1027,10 @@ public class SectorService{
         //vanilla switches maps through a WorldReloader: it clears the units, sends worldDataBegin to
         //every client before the load and world+assets afterwards. Doing it by hand leaves clients on
         //the old map (no world begin packet, no unit reset), so use the vanilla object itself.
+        //the sector's stored item counts are a snapshot taken by the last save; refresh them first so
+        //the cargo check, the max button and the deduction all see what the core really holds
+        refreshSectorInfo(previous);
+
         //a launch that has to build a new base costs the configured cargo; refuse it when the origin
         //sector cannot pay, instead of silently arriving empty-handed
         requireCargo(previous, sector);
@@ -1457,11 +1520,32 @@ public class SectorService{
             params.corePositionOverride = sector.info.spawnPosition;
         }
 
-        try{
-            world.loadSector(sector, params);
-        }catch(Throwable t){
-            logic.reset();
-            throw new CampaignException(I18n.get("campaign.error.generate-failed", sector.name(), Strings.getSimpleMessage(t)), t);
+        boolean retried = false;
+        while(true){
+            try{
+                world.loadSector(sector, params);
+                break;
+            }catch(IllegalArgumentException e){
+                //a campaign map may ship without a core: FileMapGenerator only counts a core that sits
+                //on a centre tile of the default team, and Ground Zero's preset forbids a launch loadout,
+                //so neither branch ever places one and the generator aborts. Its throw happens *after*
+                //the map was loaded, so world.tiles still holds it - read the spawn marker and retry
+                //with an explicit core position, which is the one path that places a core regardless.
+                if(retried || params.corePositionOverride != 0){
+                    logic.reset();
+                    throw new CampaignException(I18n.get("campaign.error.generate-failed", sector.name(), Strings.getSimpleMessage(e)), e);
+                }
+                //the map is gone again by now (loadGenerator discarded it), so the position has to come
+                //from the sector size alone: the centre of the map is where campaign maps keep their base
+                int size = sector.getSize();
+                int pos = arc.math.geom.Point2.pack(size / 2, size / 2);
+                Log.info("[CampaignServer] " + I18n.get("campaign.core.no-core-retry", sector.name(), size / 2, size / 2));
+                params.corePositionOverride = pos;
+                retried = true;
+            }catch(Throwable t){
+                logic.reset();
+                throw new CampaignException(I18n.get("campaign.error.generate-failed", sector.name(), Strings.getSimpleMessage(t)), t);
+            }
         }
 
         state.rules.sector = sector;
@@ -1487,6 +1571,10 @@ public class SectorService{
         //vanilla runs beforePlay after loadSector and before logic.play(), so the restored buildings are
         //registered by the time the world starts
         if(beforePlay != null) beforePlay.run();
+
+        //a campaign map whose core sits off-centre makes vanilla's generator bail out with
+        //"All maps must have a core"; put one down before anything else touches the world
+        ensureCoreExists(sector);
 
         //the launch loadout is placed before the world runs, exactly where vanilla generation puts it
         //(FileMapGenerator#placeLaunchLoadout). Placing it afterwards left logic blocks, item links and
@@ -1588,11 +1676,119 @@ public class SectorService{
             Log.err("[CampaignServer] " + I18n.get("campaign.core.apply-failed", Strings.getSimpleMessage(t)));
         }
     }
+    /**
+     * @return the packed position of the spawn marker left behind by a map that failed to generate,
+     *         or 0 when the loaded world has none.
+     *
+     * <p>Only meaningful right after {@code world.loadSector} threw: the map has already been loaded
+     * but the generator aborted before it could place a core.</p>
+     */
+    private static int spawnPositionFromLoadedMap(){
+        try{
+            for(mindustry.world.Tile tile : world.tiles){
+                if(tile != null && tile.overlay() == mindustry.content.Blocks.spawn){
+                    return tile.pos();
+                }
+            }
+
+            //no marker: fall back to the middle of the map, shrinking inwards until a tile is usable
+            int cx = world.width() / 2, cy = world.height() / 2;
+            mindustry.world.Tile middle = world.tile(cx, cy);
+            return middle == null ? 0 : middle.pos();
+        }catch(Throwable ignored){
+            return 0;
+        }
+    }
+
+    /**
+     * Places a core when the generated world has none.
+     *
+     * <p>{@code FileMapGenerator} only counts a core it finds as {@code tile.isCenter() &&
+     * tile.block() instanceof CoreBlock && team matches}; a campaign map whose core sits off-centre (or
+     * whose centre tile was claimed by something else) makes that loop end with {@code anyCores == false}
+     * and the generator throws "All maps must have a core". Ground Zero is such a map here, so a sector
+     * that cannot be generated would strand the whole campaign.</p>
+     *
+     * <p>The core goes on the stored spawn position when one exists, otherwise on the tile the map
+     * marked as the spawn, otherwise in the middle. Vanilla only needs <em>a</em> core, and the launch
+     * dialog re-places the loadout around whatever exists afterwards.</p>
+     *
+     * @return true when a core was placed
+     */
+    private static boolean ensureCoreExists(Sector sector){
+        if(state.rules.defaultTeam.core() != null) return false;
+
+        mindustry.world.blocks.storage.CoreBlock core =
+            sector.planet.defaultCore instanceof mindustry.world.blocks.storage.CoreBlock cb ? cb : null;
+        if(core == null) return false;
+
+        int wx = -1, wy = -1;
+
+        //1. the sector's stored spawn
+        if(sector.info != null && sector.info.spawnPosition != 0){
+            wx = arc.math.geom.Point2.x(sector.info.spawnPosition);
+            wy = arc.math.geom.Point2.y(sector.info.spawnPosition);
+        }
+
+        //2. the map's own spawn overlay
+        if(wx < 0 || wy < 0){
+            for(mindustry.world.Tile tile : world.tiles){
+                if(tile != null && tile.overlay() == mindustry.content.Blocks.spawn){
+                    wx = tile.x;
+                    wy = tile.y;
+                    break;
+                }
+            }
+        }
+
+        //3. the middle of the map
+        if(wx < 0 || wy < 0){
+            wx = world.width() / 2;
+            wy = world.height() / 2;
+        }
+
+        //walk outwards a little: the middle may be occupied by terrain or another block
+        for(int radius = 0; radius <= 16; radius++){
+            for(int dx = -radius; dx <= radius; dx++){
+                for(int dy = -radius; dy <= radius; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius) continue;
+                    mindustry.world.Tile tile = world.tile(wx + dx, wy + dy);
+                    if(tile == null || !tile.block().isAir() || tile.solid()) continue;
+
+                    tile.setBlock(core, state.rules.defaultTeam);
+                    if(tile.build instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild build){
+                        state.teams.registerCore(build);
+                    }
+                    if(sector.info != null){
+                        sector.info.spawnPosition = arc.math.geom.Point2.pack(tile.x, tile.y);
+                    }
+                    Log.info("[CampaignServer] " + I18n.get("campaign.core.placed-fallback",
+                        sector.name(), tile.x, tile.y, core.localizedName));
+                    return true;
+                }
+            }
+        }
+
+        Log.err("[CampaignServer] " + I18n.get("campaign.core.place-failed", sector.name()));
+        return false;
+    }
+
     /** Adds the configured launch cargo to the core that was just placed. */
     private static void applyCargo(@Nullable Sector origin){
         try{
             mindustry.gen.Building core = state.rules.defaultTeam.core();
             if(core == null) return;
+
+            //the blueprint's blocks are paid for first, exactly like vanilla's PlanetDialog#launch
+            Seq<mindustry.type.ItemStack> charged = LaunchCargo.chargeBlueprint(origin);
+            if(!charged.isEmpty()){
+                StringBuilder cost = new StringBuilder();
+                for(mindustry.type.ItemStack stack : charged){
+                    if(cost.length() > 0) cost.append(", ");
+                    cost.append(stack.item.localizedName).append(" x").append(stack.amount);
+                }
+                Log.info("[CampaignServer] " + I18n.get("campaign.core.blueprint-charged", cost.toString()));
+            }
 
             int capacity = core.block instanceof mindustry.world.blocks.storage.CoreBlock cb ? cb.itemCapacity : 0;
             LaunchCargo.apply(core.items, capacity, origin);
@@ -1675,6 +1871,20 @@ public class SectorService{
         }catch(Throwable t){
             Log.err("[CampaignServer] " + I18n.get("campaign.log.sector-save-failed", sector.name()), t);
             return false;
+        }
+    }
+
+    /**
+     * Copies the live core's items into {@code SectorInfo} and persists it, the way
+     * {@code SectorInfo#prepare} does on save.
+     */
+    private static void refreshSectorInfo(@Nullable Sector sector){
+        if(sector == null || sector.info == null || sector != current() || state.isMenu()) return;
+        try{
+            sector.info.prepare(sector);
+            sector.saveInfo();
+        }catch(Throwable ignored){
+            //a stale snapshot must never abort a launch
         }
     }
 

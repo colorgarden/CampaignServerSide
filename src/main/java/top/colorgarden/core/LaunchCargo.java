@@ -122,7 +122,19 @@ public class LaunchCargo{
     public static int available(Item item){
         try{
             mindustry.type.Sector origin = SectorService.current();
-            if(origin == null || origin.info == null) return capacity();
+            if(origin == null) return capacity();
+
+            //while the origin sector is the one being played its live core is authoritative:
+            //SectorInfo#items is only a snapshot refreshed by SectorInfo#prepare on save, so reading it
+            //made the max button lag behind whatever the core actually held
+            if(state.rules != null && state.rules.sector == origin){
+                mindustry.gen.Building core = state.rules.defaultTeam.core();
+                if(core != null && core.items != null){
+                    return Math.max(0, core.items.get(item));
+                }
+            }
+
+            if(origin.info == null) return capacity();
             return Math.max(0, origin.info.items.get(item));
         }catch(Throwable ignored){
             return capacity();
@@ -303,6 +315,34 @@ public class LaunchCargo{
 
         return carried;
     }
+    /**
+     * Charges the selected blueprint's blocks to the origin sector.
+     *
+     * <p>Vanilla does this in {@code PlanetDialog#launch}: {@code from.removeItems(loadout.requirements())}
+     * before the cargo. Without it a blueprint costing thousands of items could be launched for free.
+     * The cost comes from {@code Schematic#requirements()}, which sums each stile's
+     * {@code block.requirements}; a modded block registered from JS simply has none, so it costs nothing
+     * — no need to parse the mod's script.</p>
+     *
+     * @return the stacks that were charged, for messages
+     */
+    public static Seq<ItemStack> chargeBlueprint(@Nullable mindustry.type.Sector origin){
+        Seq<ItemStack> charged = new Seq<>();
+        if(origin == null || origin.info == null) return charged;
+
+        ItemSeq cost = requirements();
+        for(ItemStack stack : cost.toArray()){
+            int have = origin.info.items.get(stack.item);
+            int take = Math.min(have, stack.amount);
+            if(take <= 0) continue;
+
+            origin.info.items.remove(stack.item, take);
+            charged.add(new ItemStack(stack.item, take));
+        }
+
+        return charged;
+    }
+
     public static void apply(@Nullable mindustry.world.modules.ItemModule coreItems, int capacity, @Nullable mindustry.type.Sector origin){
         //vanilla only carries a loadout on planets that allow one; Erekir has no launch cargo at all
         if(state.isCampaign() && state.rules.sector != null && !state.rules.sector.allowLaunchLoadout()){

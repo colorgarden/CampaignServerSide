@@ -114,9 +114,28 @@ public class LaunchPanel{
         if(player != null && player.con != null) Call.hideFollowUpMenu(player.con, id);
     }
 
+    /**
+     * Closes every dialog this panel can own before opening the next one.
+     *
+     * <p>{@code Call.hideFollowUpMenu} is asynchronous, and each menu id keeps its own client dialog,
+     * so hiding only the dialog we came from leaves the rest stacked. Renaming a blueprint used to
+     * leave the per-blueprint action dialog open: it kept covering the list, and once {@code
+     * manageTarget} was cleared every button in it hit a null check and returned without closing
+     * anything, sealing the player inside.</p>
+     */
+    private static void hideAll(Player player){
+        hide(player, mainId);
+        hide(player, listId);
+        hide(player, cargoId);
+        hide(player, manageId);
+        hide(player, actionId);
+        hide(player, confirmId);
+    }
+
     // ---------------------------------------------------------------- main page
 
     private static void openMain(Player player){
+        hideAll(player);
         SectorService.PendingLaunch launch = pending.get(player);
         if(launch == null) return;
 
@@ -186,12 +205,11 @@ public class LaunchPanel{
     // ---------------------------------------------------------------- blueprint list
 
     private static void openList(Player player, int page){
+        hideAll(player);
         Seq<CoreBlueprints.Entry> entries = CoreBlueprints.entries();
         int pages = Math.max(1, (entries.size + PER_PAGE - 1) / PER_PAGE);
         int current = Math.max(0, Math.min(pages - 1, page));
         listPage.put(player, current);
-
-        hide(player, mainId);
 
         Seq<String[]> rows = new Seq<>();
         for(int i = current * PER_PAGE; i < Math.min(entries.size, (current + 1) * PER_PAGE); i++){
@@ -245,14 +263,13 @@ public class LaunchPanel{
 
     /** Lists the uploaded blueprints, which are the only ones that can be renamed or deleted. */
     private static void openManage(Player player, int page){
+        hideAll(player);
         if(!available || player == null || player.con == null) return;
 
         Seq<CoreBlueprints.Entry> custom = new Seq<>();
         for(CoreBlueprints.Entry entry : CoreBlueprints.entries()){
             if(entry.editable()) custom.add(entry);
         }
-
-        hide(player, listId);
 
         int pages = Math.max(1, (custom.size + PER_PAGE - 1) / PER_PAGE);
         int current = Math.max(0, Math.min(pages - 1, page));
@@ -304,10 +321,9 @@ public class LaunchPanel{
     }
 
     private static void openAction(Player player){
+        hideAll(player);
         CoreBlueprints.Entry entry = manageTarget.get(player);
         if(entry == null) return;
-
-        hide(player, manageId);
 
         Seq<String[]> rows = new Seq<>();
         if(entry.editable()){
@@ -325,13 +341,19 @@ public class LaunchPanel{
         if(option < 0) return;
 
         CoreBlueprints.Entry entry = manageTarget.get(player);
-        if(entry == null) return;
+        if(entry == null){
+            //the target was cleared by an earlier rename/remove, but the dialog is still on screen.
+            //Falling through to the row handling below keeps its back/close buttons working instead of
+            //returning silently and sealing the player inside a dialog that cannot be dismissed.
+            hideAll(player);
+            openManage(player, managePage.get(player, 0));
+            return;
+        }
 
         if(!entry.editable()){
             if(option == 1){
-                hide(player, actionId);
                 openManage(player, managePage.get(player, 0));
-            }else if(option > 1){
+            }else if(option >= 2){
                 hide(player, actionId);
             }
             return;
@@ -341,10 +363,7 @@ public class LaunchPanel{
             case 0 -> Call.textInput(player.con, renameId, I18n.get("campaign.core.rename"),
                 I18n.get("campaign.core.rename-hint"), 64, entry.name, false);
             case 1 -> openConfirm(player);
-            case 2 -> {
-                hide(player, actionId);
-                openManage(player, managePage.get(player, 0));
-            }
+            case 2 -> openManage(player, managePage.get(player, 0));
             default -> hide(player, actionId);
         }
     }
@@ -352,8 +371,6 @@ public class LaunchPanel{
     private static void openConfirm(Player player){
         CoreBlueprints.Entry entry = manageTarget.get(player);
         if(entry == null) return;
-
-        hide(player, actionId);
 
         String[][] rows = {
             {I18n.get("campaign.core.delete"), I18n.get("campaign.menu.cancel")}
@@ -427,6 +444,7 @@ public class LaunchPanel{
     }
 
     private static void openCargo(Player player, int page){
+        hideAll(player);
         Seq<Item> items = cargoItems();
         int pages = Math.max(1, (items.size + PER_PAGE - 1) / PER_PAGE);
         int current = Math.max(0, Math.min(pages - 1, page));
