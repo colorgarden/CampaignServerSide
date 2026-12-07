@@ -30,9 +30,16 @@ import mindustry.ui.Menus;
 public class LaunchPanel{
     private static final int PER_PAGE = 24;
 
-    private static int mainId = -1, listId = -1, cargoId = -1, uploadId = -1;
-    private static int manageId = -1, actionId = -1, confirmId = -1, renameId = -1;
-    private static boolean available;
+    private static final top.colorgarden.ui.PanelManager.Panel main = top.colorgarden.ui.PanelManager.menu("launch.main", LaunchPanel::onMain);
+    private static final top.colorgarden.ui.PanelManager.Panel list = top.colorgarden.ui.PanelManager.menu("launch.list", LaunchPanel::onList);
+    private static final top.colorgarden.ui.PanelManager.Panel cargo = top.colorgarden.ui.PanelManager.menu("launch.cargo", LaunchPanel::onCargo);
+    private static final top.colorgarden.ui.PanelManager.Panel upload = top.colorgarden.ui.PanelManager.input("launch.upload", LaunchPanel::onUpload);
+    private static final top.colorgarden.ui.PanelManager.Panel manage = top.colorgarden.ui.PanelManager.menu("launch.manage", LaunchPanel::onManage);
+    private static final top.colorgarden.ui.PanelManager.Panel action = top.colorgarden.ui.PanelManager.menu("launch.action", LaunchPanel::onAction);
+    private static final top.colorgarden.ui.PanelManager.Panel confirm = top.colorgarden.ui.PanelManager.menu("launch.confirm", LaunchPanel::onConfirm);
+    private static final top.colorgarden.ui.PanelManager.Panel rename = top.colorgarden.ui.PanelManager.input("launch.rename", LaunchPanel::onRename);
+    /** Which optional actions the main page laid out, in the order the client shows them. */
+    private static final ObjectMap<Player, Seq<String>> mainActions = new ObjectMap<>();
 
     private static final ObjectMap<Player, SectorService.PendingLaunch> pending = new ObjectMap<>();
     /** Set when the dialog was opened to prepare a vote instead of an immediate launch. */
@@ -43,32 +50,10 @@ public class LaunchPanel{
     /** The uploaded blueprint the manage pages act on. */
     private static final ObjectMap<Player, CoreBlueprints.Entry> manageTarget = new ObjectMap<>();
 
-    public static void init(){
-        try{
-            mainId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onMain(p, o)));
-            listId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onList(p, o)));
-            cargoId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onCargo(p, o)));
-            uploadId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onUpload(p, s)));
-            manageId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onManage(p, o)));
-            actionId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onAction(p, o)));
-            confirmId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onConfirm(p, o)));
-            renameId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onRename(p, s)));
-            available = true;
-            Log.info("[CampaignServer] launch panel registered.");
-        }catch(Throwable t){
-            available = false;
-            Log.warn("[CampaignServer] " + I18n.get("campaign.log.menu-unavailable", String.valueOf(t)));
-        }
-    }
-
-    public static boolean available(){
-        return available;
-    }
-
     public static void show(Player player, SectorService.PendingLaunch launch){
-        Log.info("[CampaignServer] launch dialog: player=@ available=@ con=@ sector=@", player == null ? "-" : player.plainName(), available, player != null && player.con != null, launch == null ? "-" : launch.sector.name());
+        Log.info("[CampaignServer] launch dialog: player=@ available=@ con=@ sector=@", player == null ? "-" : player.plainName(), top.colorgarden.ui.PanelManager.available(), player != null && player.con != null, launch == null ? "-" : launch.sector.name());
 
-        if(!available || player == null || player.con == null){
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null){
             Log.warn("[CampaignServer] launch dialog skipped, generating immediately.");
             SectorService.enterNow(launch);
             return;
@@ -86,7 +71,7 @@ public class LaunchPanel{
      * after the vote already passed.
      */
     public static void showForVote(Player player, SectorService.PendingLaunch launch, Runnable onConfirm){
-        if(!available || player == null || player.con == null){
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null){
             onConfirm.run();
             return;
         }
@@ -110,26 +95,8 @@ public class LaunchPanel{
         cargoPage.remove(player);
     }
 
-    private static void hide(Player player, int id){
-        if(player != null && player.con != null) Call.hideFollowUpMenu(player.con, id);
-    }
-
-    /**
-     * Closes every dialog this panel can own before opening the next one.
-     *
-     * <p>{@code Call.hideFollowUpMenu} is asynchronous, and each menu id keeps its own client dialog,
-     * so hiding only the dialog we came from leaves the rest stacked. Renaming a blueprint used to
-     * leave the per-blueprint action dialog open: it kept covering the list, and once {@code
-     * manageTarget} was cleared every button in it hit a null check and returned without closing
-     * anything, sealing the player inside.</p>
-     */
     private static void hideAll(Player player){
-        hide(player, mainId);
-        hide(player, listId);
-        hide(player, cargoId);
-        hide(player, manageId);
-        hide(player, actionId);
-        hide(player, confirmId);
+        top.colorgarden.ui.PanelManager.hideAll(player);
     }
 
     // ---------------------------------------------------------------- main page
@@ -155,39 +122,45 @@ public class LaunchPanel{
             message.append('\n').append(I18n.get("campaign.launch.cargo", "\n" + LaunchCargo.describeGrid()));
         }
 
-        String[][] options = loadout || cargo
-            ? new String[][]{
-                {loadout ? I18n.get("campaign.launch.blueprints") : "",
-                 cargo ? I18n.get("campaign.launch.cargo-edit") : ""},
-                {I18n.get("campaign.launch.confirm"), I18n.get("campaign.launch.cancel")}
-            }
-            : new String[][]{
-                {I18n.get("campaign.launch.confirm"), I18n.get("campaign.launch.cancel")}
-            };
+        //Menus only skips null entries, an empty string still renders a blank button and consumes an
+        //index. The rows are therefore built from the enabled actions, and the handler walks a flattened
+        //copy of those same rows, so the offsets can never drift from what the client shows.
+        Seq<String> actions = new Seq<>();
+        if(loadout) actions.add("blueprint");
+        if(cargo) actions.add("cargo");
 
-        Call.followUpMenu(player.con, mainId, I18n.get("campaign.launch.title"), message.toString(), options);
+        Seq<String> firstRow = new Seq<>();
+        for(String action : actions){
+            firstRow.add(action.equals("blueprint")
+                ? I18n.get("campaign.launch.blueprints")
+                : I18n.get("campaign.launch.cargo-edit"));
+        }
+
+        String[][] options = firstRow.isEmpty()
+            ? new String[][]{{I18n.get("campaign.launch.confirm"), I18n.get("campaign.launch.cancel")}}
+            : new String[][]{firstRow.toArray(String.class),
+                {I18n.get("campaign.launch.confirm"), I18n.get("campaign.launch.cancel")}};
+
+        mainActions.put(player, actions);
+        top.colorgarden.ui.PanelManager.show(player, main, I18n.get("campaign.launch.title"), message.toString(), options);
     }
 
     private static void onMain(Player player, int option){
         if(option < 0) return;
 
-        //the buttons are laid out conditionally, so the option index has to be mapped the same way
-        SectorService.PendingLaunch active = pending.get(player);
-        boolean hasBlueprint = active != null && active.sector.allowLaunchSchematics();
-        boolean hasCargo = active != null && active.sector.allowLaunchLoadout();
+        //the indices follow the rows that were actually sent, not a recomputed guess
+        Seq<String> actions = mainActions.get(player);
+        if(actions == null) actions = new Seq<>();
 
-        int blueprints = hasBlueprint ? 0 : -1;
-        int cargo = hasCargo ? (hasBlueprint ? 1 : 0) : -1;
-        int confirm = (hasBlueprint ? 1 : 0) + (hasCargo ? 1 : 0);
+        int confirm = actions.size;
 
-        if(option == blueprints){
-            openList(player, 0);
-        }else if(option == cargo){
-            openCargo(player, 0);
+        if(option < actions.size){
+            if(actions.get(option).equals("blueprint")) openList(player, 0);
+            else openCargo(player, 0);
         }else if(option == confirm){
             SectorService.PendingLaunch launch = pending.remove(player);
             Runnable action = voteAction.remove(player);
-            hide(player, mainId);
+            top.colorgarden.ui.PanelManager.hide(player, main);
 
             if(action != null){
                 action.run();
@@ -197,7 +170,7 @@ public class LaunchPanel{
         }else{
             pending.remove(player);
             voteAction.remove(player);
-            hide(player, mainId);
+            top.colorgarden.ui.PanelManager.hide(player, main);
             player.sendMessage(I18n.get("campaign.launch.cancelled"));
         }
     }
@@ -215,7 +188,10 @@ public class LaunchPanel{
         for(int i = current * PER_PAGE; i < Math.min(entries.size, (current + 1) * PER_PAGE); i++){
             CoreBlueprints.Entry entry = entries.get(i);
             String mark = entry == CoreBlueprints.selectedEntry() ? " [green]>[]" : "";
-            rows.add(new String[]{entry.name + mark});
+            //a blueprint naming content that is not unlocked cannot be launched; say which blocks
+            String locked = entry.usable() ? ""
+                : " [scarlet]— " + I18n.get("campaign.core.blueprint-locked", entry.lockedNames()) + "[]";
+            rows.add(new String[]{entry.name + mark + locked});
         }
 
         rows.add(new String[]{I18n.get("campaign.launch.upload"), I18n.get("campaign.core.manage"),
@@ -225,7 +201,7 @@ public class LaunchPanel{
 
         String message = I18n.get("campaign.launch.blueprint-hint", current + 1, pages);
 
-        Call.followUpMenu(player.con, listId, I18n.get("campaign.launch.blueprints"), message, rows.toArray(String[].class));
+        top.colorgarden.ui.PanelManager.show(player, list, I18n.get("campaign.launch.blueprints"), message, rows.toArray(String[].class));
     }
 
     private static void onList(Player player, int option){
@@ -234,28 +210,34 @@ public class LaunchPanel{
         Seq<CoreBlueprints.Entry> entries = CoreBlueprints.entries();
         int page = listPage.get(player, 0);
         int from = page * PER_PAGE;
-        int visible = Math.min(entries.size, from + PER_PAGE) - from;
+        //when the list shrank while a player sat on a later page, the plain subtraction went negative and
+        //every row button fell through to the "else" branch
+        int visible = Math.max(0, Math.min(entries.size, from + PER_PAGE) - from);
 
         if(option < visible){
             CoreBlueprints.Entry entry = entries.get(from + option);
+            if(!entry.usable()){
+                player.sendMessage("[scarlet]" + I18n.get("campaign.core.blueprint-locked", entry.lockedNames()));
+                return;
+            }
             CoreBlueprints.select(entry.name);
-            hide(player, listId);
+            top.colorgarden.ui.PanelManager.hide(player, list);
             openMain(player);
             return;
         }
 
         int rest = option - visible;
         switch(rest){
-            case 0 -> Call.textInput(player.con, uploadId, I18n.get("campaign.launch.upload"),
+            case 0 -> top.colorgarden.ui.PanelManager.ask(player, upload, I18n.get("campaign.launch.upload"),
                 I18n.get("campaign.admin.core-hint"), 20000, "", false);
             case 1 -> openManage(player, 0);
             case 2 -> {
-                hide(player, listId);
+                top.colorgarden.ui.PanelManager.hide(player, list);
                 openMain(player);
             }
             case 3 -> openList(player, page - 1);
             case 4 -> openList(player, page + 1);
-            default -> hide(player, listId);
+            default -> top.colorgarden.ui.PanelManager.hide(player, list);
         }
     }
 
@@ -264,7 +246,7 @@ public class LaunchPanel{
     /** Lists the uploaded blueprints, which are the only ones that can be renamed or deleted. */
     private static void openManage(Player player, int page){
         hideAll(player);
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
         Seq<CoreBlueprints.Entry> custom = new Seq<>();
         for(CoreBlueprints.Entry entry : CoreBlueprints.entries()){
@@ -286,7 +268,7 @@ public class LaunchPanel{
         rows.add(new String[]{I18n.get("campaign.menu.prev"), I18n.get("campaign.menu.next")});
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, manageId, I18n.get("campaign.core.manage"),
+        top.colorgarden.ui.PanelManager.show(player, manage, I18n.get("campaign.core.manage"),
             I18n.get("campaign.core.manage-hint"), rows.toArray(String[].class));
     }
 
@@ -313,10 +295,10 @@ public class LaunchPanel{
             case 0 -> openManage(player, page - 1);
             case 1 -> openManage(player, page + 1);
             case 2 -> {
-                hide(player, manageId);
+                top.colorgarden.ui.PanelManager.hide(player, manage);
                 openList(player, 0);
             }
-            default -> hide(player, manageId);
+            default -> top.colorgarden.ui.PanelManager.hide(player, manage);
         }
     }
 
@@ -334,7 +316,7 @@ public class LaunchPanel{
         }
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, actionId, entry.describe(), "", rows.toArray(String[].class));
+        top.colorgarden.ui.PanelManager.show(player, action, entry.describe(), "", rows.toArray(String[].class));
     }
 
     private static void onAction(Player player, int option){
@@ -354,17 +336,17 @@ public class LaunchPanel{
             if(option == 1){
                 openManage(player, managePage.get(player, 0));
             }else if(option >= 2){
-                hide(player, actionId);
+                top.colorgarden.ui.PanelManager.hide(player, action);
             }
             return;
         }
 
         switch(option){
-            case 0 -> Call.textInput(player.con, renameId, I18n.get("campaign.core.rename"),
+            case 0 -> top.colorgarden.ui.PanelManager.ask(player, rename, I18n.get("campaign.core.rename"),
                 I18n.get("campaign.core.rename-hint"), 64, entry.name, false);
             case 1 -> openConfirm(player);
             case 2 -> openManage(player, managePage.get(player, 0));
-            default -> hide(player, actionId);
+            default -> top.colorgarden.ui.PanelManager.hide(player, action);
         }
     }
 
@@ -376,7 +358,7 @@ public class LaunchPanel{
             {I18n.get("campaign.core.delete"), I18n.get("campaign.menu.cancel")}
         };
 
-        Call.followUpMenu(player.con, confirmId, I18n.get("campaign.core.delete"),
+        top.colorgarden.ui.PanelManager.show(player, confirm, I18n.get("campaign.core.delete"),
             I18n.get("campaign.core.delete-confirm", entry.name), rows);
     }
 
@@ -384,7 +366,7 @@ public class LaunchPanel{
         if(option < 0) return;
 
         CoreBlueprints.Entry entry = manageTarget.get(player);
-        hide(player, confirmId);
+        top.colorgarden.ui.PanelManager.hide(player, confirm);
 
         if(entry == null) return;
 
@@ -402,7 +384,7 @@ public class LaunchPanel{
 
     private static void onRename(Player player, String text){
         CoreBlueprints.Entry entry = manageTarget.get(player);
-        hide(player, renameId);
+        top.colorgarden.ui.PanelManager.hide(player, rename);
 
         if(entry == null) return;
 
@@ -450,7 +432,7 @@ public class LaunchPanel{
         int current = Math.max(0, Math.min(pages - 1, page));
         cargoPage.put(player, current);
 
-        hide(player, mainId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         Seq<String[]> rows = new Seq<>();
         for(int i = current * PER_PAGE; i < Math.min(items.size, (current + 1) * PER_PAGE); i++){
@@ -463,7 +445,7 @@ public class LaunchPanel{
         rows.add(new String[]{I18n.get("campaign.menu.prev"), I18n.get("campaign.menu.next"),
             I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, cargoId, I18n.get("campaign.launch.cargo-title"),
+        top.colorgarden.ui.PanelManager.show(player, cargo, I18n.get("campaign.launch.cargo-title"),
             I18n.get("campaign.launch.cargo-hint", current + 1, pages, LaunchCargo.capacity()), rows.toArray(String[].class));
     }
 
@@ -473,7 +455,7 @@ public class LaunchPanel{
         Seq<Item> items = cargoItems();
         int page = cargoPage.get(player, 0);
         int from = page * PER_PAGE;
-        int visible = Math.min(items.size, from + PER_PAGE) - from;
+        int visible = Math.max(0, Math.min(items.size, from + PER_PAGE) - from);
 
         if(option < visible * 4){
             Item item = items.get(from + option / 4);
@@ -498,12 +480,12 @@ public class LaunchPanel{
                 openCargo(player, page);
             }
             case 2 -> {
-                hide(player, cargoId);
+                top.colorgarden.ui.PanelManager.hide(player, cargo);
                 openMain(player);
             }
             case 3 -> openCargo(player, page - 1);
             case 4 -> openCargo(player, page + 1);
-            default -> hide(player, cargoId);
+            default -> top.colorgarden.ui.PanelManager.hide(player, cargo);
         }
     }
 }

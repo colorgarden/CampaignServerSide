@@ -26,36 +26,71 @@ import static mindustry.Vars.state;
  * {@code state.rules.loadout} so vanilla's own code sees the same thing.</p>
  */
 public class LaunchCargo{
-    private static @Nullable Seq<ItemStack> cached;
-
-    private static Fi file(){
+    /** Legacy store: the cargo used to live in its own file before it moved to the vanilla setting. */
+    private static Fi legacyFile(){
         Fi folder = dataDirectory.child("campaign");
         folder.mkdirs();
         return folder.child("cargo.txt");
     }
 
-    /** @return the configured cargo, empty when none was set. */
+    /**
+     * @return the configured cargo, empty when none was set.
+     *
+     * <p>This is vanilla's own store: {@code Universe#getLaunchResources} reads the
+     * {@code launch-resources-seq} setting the launch dialog writes, so a client and this server see
+     * the same cargo instead of two parallel copies.</p>
+     */
     public static Seq<ItemStack> current(){
-        if(cached != null) return cached;
-
         Seq<ItemStack> out = new Seq<>();
         try{
-            Fi file = file();
-            if(file.exists()){
-                for(String line : file.readString("UTF-8").split("\\R")){
-                    String[] parts = line.trim().split("\\s+");
-                    if(parts.length < 2) continue;
-
-                    Item item = mindustry.Vars.content.item(parts[0]);
-                    if(item == null || !Strings.canParsePositiveInt(parts[1])) continue;
-                    out.add(new ItemStack(item, Strings.parseInt(parts[1])));
+            ItemSeq seq = mindustry.Vars.universe.getLaunchResources();
+            for(ItemStack stack : seq.toArray()){
+                if(stack != null && stack.item != null && stack.amount > 0){
+                    out.add(new ItemStack(stack.item, stack.amount));
                 }
             }
         }catch(Throwable t){
             Log.err("[CampaignServer] " + I18n.get("campaign.cargo.load-failed", String.valueOf(t)));
         }
 
-        cached = out;
+        //one-time migration of the old cargo.txt so the configured loadout is not lost
+        if(out.isEmpty()) out.addAll(migrateLegacy());
+        return out;
+    }
+
+    /** @return what the old {@code campaign/cargo.txt} held, and folds it into the vanilla store. */
+    private static Seq<ItemStack> migrateLegacy(){
+        Seq<ItemStack> out = new Seq<>();
+        try{
+            Fi file = legacyFile();
+            if(!file.exists()) return out;
+
+            ItemSeq seq = new ItemSeq();
+            for(String line : file.readString("UTF-8").split("\\R")){
+                String[] parts = line.trim().split("\\s+");
+                if(parts.length < 2) continue;
+
+                Item item = mindustry.Vars.content.item(parts[0]);
+                if(item == null || !Strings.canParsePositiveInt(parts[1])) continue;
+                int amount = Strings.parseInt(parts[1]);
+                out.add(new ItemStack(item, amount));
+                seq.add(item, amount);
+            }
+
+            if(out.size > 0){
+                mindustry.Vars.universe.updateLaunchResources(seq);
+                Log.info("[CampaignServer] migrated @ cargo entr(ies) from cargo.txt", out.size);
+                file.delete();
+            }else{
+                //nothing usable in the file (renamed or modded items, bad encoding): keep it around and
+                //get it out of the way instead of destroying the only copy of the configured loadout
+                Log.warn("[CampaignServer] cargo.txt held no readable entries; keeping it as cargo.txt.bak");
+                file.copyTo(file.parent().child("cargo.txt.bak"));
+                file.delete();
+            }
+        }catch(Throwable t){
+            Log.err("[CampaignServer] " + I18n.get("campaign.cargo.load-failed", String.valueOf(t)));
+        }
         return out;
     }
 
@@ -83,18 +118,8 @@ public class LaunchCargo{
             }
         }
 
-        try{
-            Fi file = file();
-            StringBuilder builder = new StringBuilder();
-            for(ItemStack stack : parsed){
-                builder.append(stack.item.name).append(' ').append(stack.amount).append('\n');
-            }
-            file.writeString(builder.toString(), false, "UTF-8");
-            cached = parsed;
-            return null;
-        }catch(Throwable t){
-            return I18n.get("campaign.cargo.save-failed", String.valueOf(t));
-        }
+        persist(parsed);
+        return null;
     }
 
     /**
@@ -106,8 +131,21 @@ public class LaunchCargo{
             mindustry.type.Planet planet = SectorService.planet();
             if(planet == null) return 0;
 
-            mindustry.world.blocks.storage.CoreBlock core = CoreBlueprints.selectedCore();
+            //vanilla: lastCapacity = (int)(planet.launchCapacityMultiplier * selected.findCore().itemCapacity),
+            //i.e. the core the chosen blueprint places, not the standalone core picker
+            mindustry.world.blocks.storage.CoreBlock core = null;
+            CoreBlueprints.Entry entry = CoreBlueprints.selectedEntry();
+            if(entry != null && entry.schematic != null){
+                try{
+                    core = entry.schematic.findCore();
+                }catch(Throwable ignored){
+                    //a schematic without a core cannot be launched anyway
+                }
+            }
+
+            if(core == null) core = CoreBlueprints.selectedCore();
             if(core == null && planet.defaultCore instanceof mindustry.world.blocks.storage.CoreBlock dc) core = dc;
+            if(core == null) return 0;
 
             return Math.max(0, (int)(planet.launchCapacityMultiplier * core.itemCapacity));
         }catch(Throwable ignored){
@@ -124,18 +162,9 @@ public class LaunchCargo{
             mindustry.type.Sector origin = SectorService.current();
             if(origin == null) return capacity();
 
-            //while the origin sector is the one being played its live core is authoritative:
-            //SectorInfo#items is only a snapshot refreshed by SectorInfo#prepare on save, so reading it
-            //made the max button lag behind whatever the core actually held
-            if(state.rules != null && state.rules.sector == origin){
-                mindustry.gen.Building core = state.rules.defaultTeam.core();
-                if(core != null && core.items != null){
-                    return Math.max(0, core.items.get(item));
-                }
-            }
-
-            if(origin.info == null) return capacity();
-            return Math.max(0, origin.info.items.get(item));
+            //Sector#items already does the right thing: while the sector is being played it reads the
+            //live core module, otherwise the stored SectorInfo snapshot
+            return Math.max(0, origin.items().get(item));
         }catch(Throwable ignored){
             return capacity();
         }
@@ -160,11 +189,18 @@ public class LaunchCargo{
         int usable = Math.max(0, available(item) - requirements().get(item));
         return cap > 0 ? Math.min(cap, usable) : usable;
     }
-    /** @return the amount clamped to the launch capacity. */
+    /**
+     * @return the amount clamped to the launch capacity.
+     *
+     * <p>A capacity of 0 has two meanings: the planet really allows nothing (vanilla would show 0 and the
+     * max button would store 0) and "could not be determined", which is what every exception path returns.
+     * Treating both as 0 let a single failure in {@code capacity()} clamp a parsed value to 0 and drop an
+     * already configured cargo while {@code set()} still reported success.</p>
+     */
     public static int clamp(int amount){
         int cap = capacity();
-        int max = cap > 0 ? cap : 99999;
-        return Math.max(0, Math.min(max, amount));
+        if(cap <= 0) return Math.max(0, amount);
+        return Math.max(0, Math.min(cap, amount));
     }
     /** @return the configured amount of one item. */
     public static int amount(Item item){
@@ -202,15 +238,14 @@ public class LaunchCargo{
         persist(next);
     }
 
-    /** Writes the given cargo to disk and makes it current. */
+    /** Writes the given cargo through vanilla's store and makes it current. */
     private static void persist(Seq<ItemStack> cargo){
         try{
-            StringBuilder builder = new StringBuilder();
+            ItemSeq seq = new ItemSeq();
             for(ItemStack stack : cargo){
-                builder.append(stack.item.name).append(' ').append(stack.amount).append('\n');
+                if(stack != null && stack.item != null && stack.amount > 0) seq.add(stack.item, stack.amount);
             }
-            file().writeString(builder.toString(), false, "UTF-8");
-            cached = cargo;
+            mindustry.Vars.universe.updateLaunchResources(seq);
         }catch(Throwable t){
             Log.err("[CampaignServer] " + I18n.get("campaign.cargo.save-failed", String.valueOf(t)));
         }
@@ -304,12 +339,16 @@ public class LaunchCargo{
         Seq<ItemStack> carried = new Seq<>();
         if(origin == null) return carried;
 
+        ItemSeq stock = origin.items();
+
         for(ItemStack stack : current()){
-            int have = origin.info == null ? 0 : origin.info.items.get(stack.item);
-            int take = Math.max(0, Math.min(stack.amount, capacity));
+            //cap by both what the cargo asks for and what the core can actually hold
+            int take = Math.max(0, Math.min(Math.min(stack.amount, capacity), stock.get(stack.item)));
             if(take <= 0) continue;
 
-            origin.info.items.remove(stack.item, take);
+            ItemSeq one = new ItemSeq();
+            one.add(stack.item, take);
+            origin.removeItems(one);
             carried.add(new ItemStack(stack.item, take));
         }
 
@@ -328,15 +367,18 @@ public class LaunchCargo{
      */
     public static Seq<ItemStack> chargeBlueprint(@Nullable mindustry.type.Sector origin){
         Seq<ItemStack> charged = new Seq<>();
-        if(origin == null || origin.info == null) return charged;
+        if(origin == null) return charged;
 
         ItemSeq cost = requirements();
+        ItemSeq stock = origin.items();
+
         for(ItemStack stack : cost.toArray()){
-            int have = origin.info.items.get(stack.item);
-            int take = Math.min(have, stack.amount);
+            int take = Math.min(Math.max(0, stock.get(stack.item)), stack.amount);
             if(take <= 0) continue;
 
-            origin.info.items.remove(stack.item, take);
+            ItemSeq one = new ItemSeq();
+            one.add(stack.item, take);
+            origin.removeItems(one);
             charged.add(new ItemStack(stack.item, take));
         }
 
@@ -354,7 +396,13 @@ public class LaunchCargo{
 
         //the launch carries what the origin sector already stores, never more
         Seq<ItemStack> carried = takeFrom(origin, capacity);
-        if(carried.isEmpty()) carried.addAll(cargo);
+
+        //the fallback only exists for a launch without an origin (console, vote into a sector that has no
+        //source). With an origin present an empty result means "nothing could be paid", and handing out the
+        //whole configured cargo there let a same-sector retry duplicate the loadout for free.
+        if(carried.isEmpty() && origin == null){
+            carried.addAll(cargo);
+        }
 
         if(state.rules != null){
             Seq<ItemStack> loadout = new Seq<>();

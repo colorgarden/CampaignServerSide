@@ -474,8 +474,9 @@ public class ResearchService{
             if(stored <= 0) continue;
 
             int remove = Math.min(counter[0], Math.min((int)Math.ceil(percentage * stored), stored));
+            //Sector#removeItem already flushes the SectorInfo of a sector that is not being played, so the
+            //extra saveInfo() re-serialized the whole info once per item and per sector
             sector.removeItem(item, remove);
-            sector.saveInfo();
             counter[0] -= remove;
         }
 
@@ -504,9 +505,14 @@ public class ResearchService{
         Planet planet = SectorService.planet();
         boolean complete = true;
 
-        for(int i = 0; i < node.requirements.length; i++){
+        //a mod that reassigned node.requirements leaves finishedRequirements at its old length; every
+        //other loop in this class guards both arrays, this one did not and threw AIOOBE
+        int count = Math.min(node.requirements.length,
+            node.finishedRequirements == null ? 0 : node.finishedRequirements.length);
+        for(int i = 0; i < count; i++){
             ItemStack requirement = node.requirements[i];
             ItemStack done = node.finishedRequirements[i];
+            if(requirement == null || done == null) continue;
             int needed = requirement.amount - done.amount;
             if(needed <= 0) continue;
 

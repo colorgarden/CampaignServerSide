@@ -53,7 +53,7 @@ public class CampaignVote{
     public static void init(){
         Events.on(ResetEvent.class, event -> votes.clear());
         Events.run(Trigger.update, CampaignVote::update);
-        VoteMenu.init();
+        //the vote dialogs are registered by PanelManager.init()
     }
 
     public static @Nullable Vote active(){
@@ -351,8 +351,15 @@ public class CampaignVote{
                 top.colorgarden.command.LaunchPanel.showForVote(starter,
                     new SectorService.PendingLaunch(sector, false, true),
                     () -> {
+                        //the marker only exists to let this one re-entry past the check below, so drop it
+                        //again afterwards: if start() bails out early the stale key would silently skip the
+                        //loadout dialog on the next attempt for the same sector
                         setupDone.add(setupKey);
-                        start(starter, kind, rawTarget);
+                        try{
+                            start(starter, kind, rawTarget);
+                        }finally{
+                            setupDone.remove(setupKey);
+                        }
                     });
                 return null;
             }
@@ -618,6 +625,9 @@ public class CampaignVote{
     /** Cancels one specific vote; {@code by} may be null for the console. */
     public static boolean cancel(@Nullable Player by, @Nullable Vote vote){
         if(vote == null) return false;
+        //callers check this today, but cancel() is public: enforcing it here keeps a future caller from
+        //turning it into a way for anyone to drop a running ballot
+        if(by != null && !by.admin) return false;
         finish(vote, false, by == null ? I18n.get("campaign.vote.cancelled-console-reason")
             : I18n.get("campaign.vote.cancelled-by", by.plainName()));
         return true;
@@ -669,6 +679,11 @@ public class CampaignVote{
         int remaining = Math.max(0, online - yes - no - abstain);
         String mode = CampaignConfig.data().voteDecision;
 
+        //veto first: a single no defeats the vote no matter how many yes votes there are. Checking the
+        //quorum before this made decide() pass a ballot that settle() would then reject, because
+        //settle() judges veto by no == 0
+        if("veto".equals(mode) && no > 0) return false;
+
         //enough yes votes: the result cannot change any more
         if(yes >= required) return true;
         //not even every remaining player voting yes could reach the bar; with un-voted players
@@ -676,7 +691,7 @@ public class CampaignVote{
         if(!"yes".equals(CampaignConfig.data().unvoted) && yes + remaining < required) return false;
 
         if("veto".equals(mode)){
-            return no > 0 ? Boolean.FALSE : null;
+            return null;
         }
 
         if("majority".equals(mode)){
@@ -883,7 +898,8 @@ public class CampaignVote{
             announce(I18n.get("campaign.vote.apply-error", Strings.getSimpleMessage(t)));
         }finally{
             push();
-            VoteMenu.hideVote();
+            //only this ballot: other votes may still be running and must keep their dialog
+            VoteMenu.hideVote(vote);
         }
     }
 

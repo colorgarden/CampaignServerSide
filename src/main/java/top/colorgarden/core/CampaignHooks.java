@@ -70,10 +70,8 @@ public class CampaignHooks{
         installUsageHandler();
         installChatBallot();
         CampaignVote.init();
-        top.colorgarden.command.AdminPanel.init();
-        top.colorgarden.command.SectorPanel.init();
-        top.colorgarden.command.MainMenu.init();
-        top.colorgarden.command.LaunchPanel.init();
+        //every panel is declared with PanelManager; this registers them all in one place
+        top.colorgarden.ui.PanelManager.init();
         AnnounceService.init();
 
         Events.on(ServerLoadEvent.class, event -> onServerLoad());
@@ -88,6 +86,10 @@ public class CampaignHooks{
                 VoteMenu.forget(event.player);
                 ActivityTracker.forget(event.player);
                 top.colorgarden.command.AdminPanel.forget(event.player);
+                top.colorgarden.command.LaunchPanel.forget(event.player);
+                top.colorgarden.command.SectorPanel.forget(event.player);
+                //drops which dialogs were open for this player; every panel above funnels into it
+                top.colorgarden.ui.PanelManager.forget(event.player);
             }
         });
         top.colorgarden.core.EnvironmentService.init();

@@ -32,9 +32,29 @@ public class AdminPanel{
     /** Research is laid out two per row, so a page holds six rows; other lists use one per row. */
     private static final int perPage = 12;
 
-    private static int mainId = -1, listId = -1, settingsId = -1, difficultyId = -1, rulesId = -1, searchId = -1, coreId = -1, coreTypeId = -1, abandonId = -1;
-    private static int skipId = -1, skipInputId = -1;
-    private static boolean available;
+    //declared once; PanelManager hands out the ids on first use, so nothing depends on init order
+    private static final top.colorgarden.ui.PanelManager.Panel main =
+        top.colorgarden.ui.PanelManager.menu("admin.main", AdminPanel::onMain);
+    private static final top.colorgarden.ui.PanelManager.Panel list =
+        top.colorgarden.ui.PanelManager.menu("admin.list", AdminPanel::onList);
+    private static final top.colorgarden.ui.PanelManager.Panel settings =
+        top.colorgarden.ui.PanelManager.menu("admin.settings", AdminPanel::onSettings);
+    private static final top.colorgarden.ui.PanelManager.Panel difficulty =
+        top.colorgarden.ui.PanelManager.menu("admin.difficulty", AdminPanel::onDifficulty);
+    private static final top.colorgarden.ui.PanelManager.Panel rules =
+        top.colorgarden.ui.PanelManager.menu("admin.rules", AdminPanel::onRules);
+    private static final top.colorgarden.ui.PanelManager.Panel search =
+        top.colorgarden.ui.PanelManager.input("admin.search", AdminPanel::onSearch);
+    private static final top.colorgarden.ui.PanelManager.Panel coreInput =
+        top.colorgarden.ui.PanelManager.input("admin.core-input", AdminPanel::onCoreInput);
+    private static final top.colorgarden.ui.PanelManager.Panel coreType =
+        top.colorgarden.ui.PanelManager.menu("admin.core-type", AdminPanel::onCoreType);
+    private static final top.colorgarden.ui.PanelManager.Panel abandon =
+        top.colorgarden.ui.PanelManager.menu("admin.abandon", AdminPanel::onAbandon);
+    private static final top.colorgarden.ui.PanelManager.Panel skip =
+        top.colorgarden.ui.PanelManager.menu("admin.skip", AdminPanel::onSkip);
+    private static final top.colorgarden.ui.PanelManager.Panel skipInput =
+        top.colorgarden.ui.PanelManager.input("admin.skip-input", AdminPanel::onSkipInput);
 
     private enum Purpose{ research, sector, planet, pad }
 
@@ -48,49 +68,17 @@ public class AdminPanel{
 
     private static final ObjectMap<Player, ListState> states = new ObjectMap<>();
 
-    public static void init(){
-        try{
-            mainId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onMain(p, o)));
-            listId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onList(p, o)));
-            settingsId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onSettings(p, o)));
-            difficultyId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onDifficulty(p, o)));
-            rulesId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onRules(p, o)));
-            searchId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onSearch(p, s)));
-            coreId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onCoreInput(p, s)));
-            coreTypeId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onCoreType(p, o)));
-            abandonId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onAbandon(p, o)));
-            skipId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onSkip(p, o)));
-            skipInputId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onSkipInput(p, s)));
-            available = true;
-        }catch(Throwable t){
-            available = false;
-            Log.warn("[CampaignServer] " + I18n.get("campaign.log.menu-unavailable", String.valueOf(t)));
-        }
-    }
-
-    public static boolean available(){
-        return available;
-    }
-
     // ---------------------------------------------------------------- main
 
     public static void openMain(Player player){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
         String message = I18n.get("campaign.admin.message",
             I18n.get("campaign.decision." + CampaignConfig.data().voteDecision), (int)CampaignConfig.data().voteDuration,
             ActivityTracker.activeCount(), mindustry.gen.Groups.player.size());
 
-        String[][] options = {
-            {I18n.get("campaign.admin.research"), I18n.get("campaign.admin.sector")},
-            {I18n.get("campaign.admin.planet"), I18n.get("campaign.menu.destination")},
-            {I18n.get("campaign.menu.redirect"), I18n.get("campaign.admin.pause")},
-            {I18n.get("campaign.admin.skipwave"), I18n.get("campaign.admin.vote")},
-            {I18n.get("campaign.admin.difficulty"), I18n.get("campaign.admin.rules"), I18n.get("campaign.admin.abandon")},
-            {I18n.get("campaign.menu.close")}
-        };
-
-        Call.followUpMenu(player.con, mainId, I18n.get("campaign.admin.title"), message, options);
+        //the same table the vote panel uses; the operator layout differs only in which actions it lists
+        top.colorgarden.ui.PanelManager.show(player, main, I18n.get("campaign.admin.title"), message, top.colorgarden.ui.CampaignActions.admin().labels());
     }
 
     private static void onMain(Player player, int option){
@@ -98,14 +86,20 @@ public class AdminPanel{
         if(!player.admin) return;
         Log.info("[CampaignServer] admin menu option @ picked by @", option, player.name);
 
-        switch(option){
+        top.colorgarden.ui.CampaignActions.Do action = top.colorgarden.ui.CampaignActions.admin().at(option);
+        if(action == null || action == top.colorgarden.ui.CampaignActions.Do.close){
+            top.colorgarden.ui.PanelManager.hide(player, main);
+            return;
+        }
+
+        switch(action){
             //research and sector switching behave the same here: both open a pickable list, the only
             //difference in the vote menu is that the vote asks the others first
-            case 0 -> showList(player, Purpose.research, 0);
-            case 1 -> showList(player, Purpose.sector, 0);
-            case 2 -> showList(player, Purpose.planet, 0);
-            case 3 -> showList(player, Purpose.pad, 0);
-            case 4 -> {
+            case research -> showList(player, Purpose.research, 0);
+            case sector -> showList(player, Purpose.sector, 0);
+            case planet -> showList(player, Purpose.planet, 0);
+            case destination -> showList(player, Purpose.pad, 0);
+            case redirect -> {
                 //one click: every sector that exports something now points at this one
                 var current = top.colorgarden.core.SectorService.current();
                 if(current == null){
@@ -114,22 +108,23 @@ public class AdminPanel{
                 }
                 int changed = top.colorgarden.core.SectorService.redirectAllExports(current);
                 int total = top.colorgarden.core.SectorService.countExportsTo(current);
-                mindustry.gen.Call.sendMessage(changed == 0
+                //an operator action: answer the operator, not the whole server
+                player.sendMessage(changed == 0
                     ? I18n.get("campaign.vote.redirect-none", total, current.name())
                     : I18n.get("campaign.vote.redirect-done", changed, current.name(), total));
-                hide(player, mainId);
+                top.colorgarden.ui.PanelManager.hide(player, main);
             }
-            case 5 -> {
+            case pause -> {
                 boolean pause = !mindustry.Vars.state.isPaused();
                 mindustry.Vars.state.set(pause ? GameState.State.paused : GameState.State.playing);
                 player.sendMessage(I18n.get(pause ? "campaign.sim.paused" : "campaign.sim.resumed"));
             }
-            case 6 -> openSkip(player);
-            case 7 -> openSettings(player);
-            case 8 -> openDifficulty(player);
-            case 9 -> openRules(player);
-            case 10 -> askAbandon(player);
-            default -> hide(player, mainId);
+            case skip -> openSkip(player);
+            case settings -> openSettings(player);
+            case difficulty -> openDifficulty(player);
+            case rules -> openRules(player);
+            case abandon -> askAbandon(player);
+            default -> top.colorgarden.ui.PanelManager.hide(player, main);
         }
     }
 
@@ -158,9 +153,9 @@ public class AdminPanel{
     }
 
     private static void showEntries(Player player, Purpose purpose, Seq<String> entries, int page, boolean showAll){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
-        hide(player, mainId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         int pages = Math.max(1, (entries.size + perPage - 1) / perPage);
         int current = Math.max(0, Math.min(page, pages - 1));
@@ -200,7 +195,7 @@ public class AdminPanel{
         rows.add(new String[]{I18n.get("campaign.menu.prev"), I18n.get("campaign.menu.next")});
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, listId, I18n.get("campaign.admin.title"),
+        top.colorgarden.ui.PanelManager.show(player, list, I18n.get("campaign.admin.title"),
             I18n.get("campaign.menu.list-message", current + 1, pages, I18n.get("campaign.admin." + purpose.name())),
             rows.toArray(String[].class));
     }
@@ -267,10 +262,10 @@ public class AdminPanel{
         }else if(option == cursor + filter + 1){
             showList(player, state.purpose, state.page + 1, state.showAll);
         }else if(option == cursor + filter + 2){
-            hide(player, listId);
+            top.colorgarden.ui.PanelManager.hide(player, list);
             openMain(player);
         }else{
-            hide(player, listId);
+            top.colorgarden.ui.PanelManager.hide(player, list);
         }
     }
 
@@ -333,8 +328,8 @@ public class AdminPanel{
     // ---------------------------------------------------------------- vote settings
 
     private static void openSettings(Player player){
-        if(!available || player == null || player.con == null || !player.admin) return;
-        hide(player, mainId);
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null || !player.admin) return;
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         CampaignConfig config = CampaignConfig.data();
 
@@ -352,7 +347,7 @@ public class AdminPanel{
             {I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")}
         };
 
-        Call.followUpMenu(player.con, settingsId, I18n.get("campaign.admin.vote"),
+        top.colorgarden.ui.PanelManager.show(player, settings, I18n.get("campaign.admin.vote"),
             I18n.get("campaign.admin.vote-hint"), options);
     }
 
@@ -399,10 +394,10 @@ public class AdminPanel{
         }
 
         if(option == 26){
-            hide(player, settingsId);
+            top.colorgarden.ui.PanelManager.hide(player, settings);
             openMain(player);
         }else if(option == 27){
-            hide(player, settingsId);
+            top.colorgarden.ui.PanelManager.hide(player, settings);
         }else{
             openSettings(player);
         }
@@ -436,8 +431,8 @@ public class AdminPanel{
     // ---------------------------------------------------------------- difficulty / rules
 
     private static void openDifficulty(Player player){
-        if(!available || player == null || player.con == null || !player.admin) return;
-        hide(player, mainId);
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null || !player.admin) return;
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         String[] labels = new String[mindustry.game.Difficulty.all.length];
         for(int i = 0; i < labels.length; i++){
@@ -448,7 +443,7 @@ public class AdminPanel{
         rows.add(labels);
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, difficultyId, I18n.get("campaign.menu.difficulty"),
+        top.colorgarden.ui.PanelManager.show(player, difficulty, I18n.get("campaign.menu.difficulty"),
             I18n.get("campaign.difficulty.current", I18n.get("campaign.difficulty." + SectorService.difficulty().name())),
             rows.toArray(String[].class));
     }
@@ -464,18 +459,18 @@ public class AdminPanel{
             }
             openDifficulty(player);
         }else if(option == count){
-            hide(player, difficultyId);
+            top.colorgarden.ui.PanelManager.hide(player, difficulty);
             openMain(player);
         }else{
-            hide(player, difficultyId);
+            top.colorgarden.ui.PanelManager.hide(player, difficulty);
         }
     }
 
     private static final String[] ruleNames = {"invasion", "fog", "hidespawns", "randomwaveai", "rtsai", "pausedisabled", "clearonlose", "reactorexplosions"};
 
     private static void openRules(Player player){
-        if(!available || player == null || player.con == null || !player.admin) return;
-        hide(player, mainId);
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null || !player.admin) return;
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         Seq<String[]> rows = new Seq<>();
         for(int i = 0; i < ruleNames.length; i += 2){
@@ -489,7 +484,7 @@ public class AdminPanel{
         }
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, rulesId, I18n.get("campaign.rule.header"), "",
+        top.colorgarden.ui.PanelManager.show(player, rules, I18n.get("campaign.rule.header"), "",
             rows.toArray(String[].class));
     }
 
@@ -506,19 +501,15 @@ public class AdminPanel{
             CampaignConfig.save();
             openRules(player);
         }else if(option == ruleNames.length){
-            hide(player, rulesId);
+            top.colorgarden.ui.PanelManager.hide(player, rules);
             openMain(player);
         }else{
-            hide(player, rulesId);
+            top.colorgarden.ui.PanelManager.hide(player, rules);
         }
     }
 
     // ---------------------------------------------------------------- helpers
 
-    private static void hide(Player player, int menuId){
-        if(player == null || player.con == null) return;
-        Call.hideFollowUpMenu(player.con, menuId);
-    }
 
     private static String inside(String label){
         int open = label.lastIndexOf('(');
@@ -537,7 +528,7 @@ public class AdminPanel{
     // ---------------------------------------------------------------- core type
 
     private static void openCoreTypes(Player player){
-        if(!available || player == null || player.con == null || !player.admin) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null || !player.admin) return;
 
         //planets that disallow launch schematics (Erekir) always start from their own fixed core, so
         //offering a core list here would only pretend to change something
@@ -547,7 +538,7 @@ public class AdminPanel{
             return;
         }
 
-        hide(player, mainId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         var cores = top.colorgarden.core.CoreBlueprints.unlockedCores(SectorService.planet());
 
@@ -557,7 +548,7 @@ public class AdminPanel{
         }
         rows.add(new String[]{I18n.get("campaign.core.type-reset"), I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, coreTypeId, I18n.get("campaign.admin.coretype"),
+        top.colorgarden.ui.PanelManager.show(player, coreType, I18n.get("campaign.admin.coretype"),
             top.colorgarden.core.CoreBlueprints.describe(), rows.toArray(String[].class));
     }
 
@@ -576,18 +567,18 @@ public class AdminPanel{
             player.sendMessage(I18n.get("campaign.core.type-set", top.colorgarden.core.CoreBlueprints.describe()));
             openCoreTypes(player);
         }else if(option == count + 1){
-            hide(player, coreTypeId);
+            top.colorgarden.ui.PanelManager.hide(player, coreType);
             openMain(player);
         }else{
-            hide(player, coreTypeId);
+            top.colorgarden.ui.PanelManager.hide(player, coreType);
         }
     }
 
     // ---------------------------------------------------------------- abandon
 
     private static void askAbandon(Player player){
-        if(!available || player == null || player.con == null || !player.admin) return;
-        hide(player, mainId);
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null || !player.admin) return;
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         Sector current = SectorService.current();
         if(current == null){
@@ -602,7 +593,7 @@ public class AdminPanel{
             {I18n.get("campaign.admin.abandon-yes"), I18n.get("campaign.menu.cancel")}
         };
 
-        Call.followUpMenu(player.con, abandonId, I18n.get("campaign.admin.abandon"), message, options);
+        top.colorgarden.ui.PanelManager.show(player, abandon, I18n.get("campaign.admin.abandon"), message, options);
     }
 
     /**
@@ -611,7 +602,7 @@ public class AdminPanel{
      */
     private static void onAbandon(Player player, int option){
         if(option < 0 || !player.admin) return;
-        hide(player, abandonId);
+        top.colorgarden.ui.PanelManager.hide(player, abandon);
         if(option != 0) return;
 
         Sector current = SectorService.current();
@@ -638,10 +629,10 @@ public class AdminPanel{
 
     /** Opens the wave-skip picker: presets plus a text input for any number. */
     private static void openSkip(Player player){
-        if(!available || player == null || player.con == null || !player.admin) return;
-        Log.info("[CampaignServer] skip menu requested by @ (skipId=@)", player.name, skipId);
-        hide(player, mainId);
-        hide(player, skipId);
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null || !player.admin) return;
+        Log.info("[CampaignServer] skip menu requested by @ (open=@)", player.name, top.colorgarden.ui.PanelManager.openCount(player));
+        top.colorgarden.ui.PanelManager.hide(player, main);
+        top.colorgarden.ui.PanelManager.hide(player, skip);
 
         Seq<String[]> rows = new Seq<>();
         for(int i = 0; i < skipPresets.length; i += 2){
@@ -653,7 +644,7 @@ public class AdminPanel{
         rows.add(new String[]{I18n.get("campaign.wave.skip-custom")});
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, skipId, I18n.get("campaign.wave.skipmenu-title"),
+        top.colorgarden.ui.PanelManager.show(player, skip, I18n.get("campaign.wave.skipmenu-title"),
             I18n.get("campaign.wave.skipmenu-hint", mindustry.Vars.state.wave,
                 Math.min(CampaignCommands.MAX_SKIP_WAVES, CampaignCommands.remainingWaves())),
             rows.toArray(String[].class));
@@ -663,23 +654,25 @@ public class AdminPanel{
         if(option < 0 || player == null || player.con == null || !player.admin) return;
         Log.info("[CampaignServer] skip menu option @ picked by @", option, player.name);
 
-        int slots = (skipPresets.length + 1) / 2 * 2;
-        if(option < slots && option < skipPresets.length){
+        //the rows hold exactly one button per preset; the old (n+1)/2*2 padded to a full row and put every
+        //follow-up button one index off (custom opened the number input, back closed the panel)
+        int slots = skipPresets.length;
+        if(option < slots){
             executeSkip(player, skipPresets[option]);
             return;
         }
 
         int rest = option - slots;
         if(rest == 0){
-            Call.textInput(player.con, skipInputId, I18n.get("campaign.wave.skip-input-title"),
+            top.colorgarden.ui.PanelManager.ask(player, skipInput, I18n.get("campaign.wave.skip-input-title"),
                 I18n.get("campaign.wave.skip-input-message",
                     Math.min(CampaignCommands.MAX_SKIP_WAVES, CampaignCommands.remainingWaves())),
                 3, "1", false);
         }else if(rest == 1){
-            hide(player, skipId);
+            top.colorgarden.ui.PanelManager.hide(player, skip);
             openMain(player);
         }else{
-            hide(player, skipId);
+            top.colorgarden.ui.PanelManager.hide(player, skip);
         }
     }
 
@@ -704,5 +697,5 @@ public class AdminPanel{
             player.sendMessage(I18n.get("campaign.wave.skipped",
                 CampaignCommands.clampWaveCount(count), mindustry.Vars.state.wave));
         }
-        hide(player, skipId);
+        top.colorgarden.ui.PanelManager.hide(player, skip);
     }}

@@ -1334,7 +1334,7 @@ public class CampaignCommands{
 
         //"menu" opens the native dialog front end
         if("menu".equalsIgnoreCase(option) || "m".equalsIgnoreCase(option)){
-            if(!VoteMenu.available()){
+            if(!top.colorgarden.ui.PanelManager.available()){
                 player.sendMessage(I18n.get("campaign.menu.unavailable"));
                 return;
             }

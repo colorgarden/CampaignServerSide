@@ -202,9 +202,11 @@ public class SectorService{
 
         //the registered object wins: it carries the tech node the pickers and the unlock rules need
         for(SectorPreset candidate : content.sectors()){
-            if(candidate != null && candidate.planet == sector.planet && candidate.sector == sector){
-                return candidate;
-            }
+            if(candidate == null || candidate.planet != sector.planet) continue;
+            if(candidate.sector == sector) return candidate;
+            //a mod that rebuilt planet.sectors leaves the registered preset bound to the old Sector object,
+            //so identity alone missed it and every preset lookup came back null
+            if(candidate.sector != null && candidate.sector.id == sector.id) return candidate;
         }
 
         //fall back to a name match, which also covers a copy that kept only the name
@@ -279,7 +281,12 @@ public class SectorService{
         int colon = lower.indexOf(':');
         if(colon > 0){
             String prefix = lower.substring(0, colon);
-            Object found = "id".equals(prefix) ? null : content.getByName(ContentType.planet, prefix);
+            //ContentLoader#getByName is an exact ObjectMap lookup on content.name, so a camel-cased mod
+            //planet ("MyPlanet") was unreachable through the lower-cased prefix: try the original text
+            //first and only fall back to the lower-cased one
+            String originalPrefix = raw.substring(0, Math.min(colon, raw.length()));
+            Object found = "id".equals(prefix) ? null : content.getByName(ContentType.planet, originalPrefix);
+            if(!(found instanceof Planet)) found = content.getByName(ContentType.planet, prefix);
             if(found instanceof Planet other && other.sectors != null && other.sectors.size > 0){
                 planet = other;
                 lower = lower.substring(colon + 1);
@@ -773,6 +780,13 @@ public class SectorService{
             enterInternal(launch.sector, launch.fresh, launch.force);
         }catch(CampaignException e){
             Call.sendMessage("[scarlet]" + e.getMessage());
+        }catch(Throwable t){
+            //enterInternal declares only CampaignException, but the steps after the generation (rules,
+            //config write, pad links) can still throw; without this the panel callback swallowed it
+            Log.err("[CampaignServer] " + I18n.get("campaign.log.start-failed", launch.sector.name()),
+                Strings.getSimpleMessage(t));
+            Call.sendMessage("[scarlet]" + I18n.get("campaign.error.start-failed",
+                launch.sector.name(), Strings.getSimpleMessage(t)));
         }
     }
 
@@ -973,34 +987,6 @@ public class SectorService{
         }
     }
 
-    /**
-     * Puts a fresh core exactly where the old base stood. Vanilla does one thing only:
-     * {@code spawn.setBlock(planet.defaultCore, team)} - it never searches for free space, because
-     * moving the core would also move the recorded spawn position.
-     *
-     * @return true when a core was placed
-     */
-    private static boolean placeEmergencyCore(Sector sector){
-        try{
-            int pos = sector.info.spawnPosition;
-            mindustry.world.Tile tile = pos != 0 ? world.tile(pos) : null;
-            if(tile == null) return false;
-
-            tile.setBlock(sector.planet.defaultCore, state.rules.defaultTeam);
-            if(tile.build instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild core){
-                state.teams.registerCore(core);
-            }
-
-            sector.info.hasCore = true;
-            sector.saveInfo();
-
-            Log.info("[CampaignServer] " + I18n.get("campaign.log.core-replaced", sector.name()));
-            return true;
-        }catch(Throwable t){
-            Log.err("[CampaignServer] " + I18n.get("campaign.core.apply-failed", Strings.getSimpleMessage(t)));
-            return false;
-        }
-    }
     /** @return true when entering this sector would generate it instead of loading a save. */
     public static boolean needsGeneration(@Nullable Sector sector){
         if(sector == null) return false;
@@ -1059,6 +1045,15 @@ public class SectorService{
                     Log.err("[CampaignServer] " + I18n.get("campaign.log.recover-failed"), ignored);
                 }
             }
+            //begin() already reset the world and told every client to clear its map, so end() has to run
+            //here as well: bailing out without it left every client stuck on the loading screen while the
+            //server kept running an empty world
+            if(reloader != null) reloader.end();
+            throw e;
+        }catch(RuntimeException e){
+            //anything the generator, the launch event or the config write threw would otherwise escape
+            //with the reloader still open for exactly the same reason
+            if(reloader != null) reloader.end();
             throw e;
         }
 
@@ -1343,12 +1338,12 @@ public class SectorService{
                 return;
             }
 
-            //fallback: keep the loaded world and put a core back
-            placeEmergencyCore(sector);
-            sector.info.hasCore = false;
-            sector.saveInfo();
-            state.set(State.playing);
-            return;
+            //recoverLostSector already ran logic.reset() before it tried to rebuild, so the world is
+            //0x0 by the time it reports failure: there is no world left to keep and no tile to put a
+            //core on. Forcing State.playing here only produced a "playing" server with an empty map and
+            //a sector marked as having no core, so refuse the entry and let enterInternal fall back to
+            //the sector the player came from.
+            throw new CampaignException(I18n.get("campaign.error.sector-recover-failed", sector.name()));
         }
 
         if(loaded && state.rules.defaultTeam.cores().isEmpty()){
@@ -1361,6 +1356,10 @@ public class SectorService{
 
         if(!loaded){
             if(fresh){
+                //deleteSaveData also drops -backup.msav and the whole SectorInfo, and it cannot be undone.
+                //ensureGenerator throws when the map asset is missing, so ask it first: otherwise a sector
+                //that can never be regenerated loses its save and reports the failure afterwards.
+                ensureGenerator(sector);
                 deleteSaveData(sector);
                 //vanilla Control#playSector drops the stored spawn when the save is discarded, so a
                 //regenerated sector picks a spawn point from the map again instead of reusing one
@@ -1471,6 +1470,17 @@ public class SectorService{
         sector.info.imports.clear();
         sector.saveInfo();
 
+        //other sectors may still point their launch pads at this one; those links would keep feeding a
+        //sector that was just wiped, and any export statistic counted it
+        for(Sector other : sector.planet.sectors){
+            if(other == null || other == sector || other.info == null) continue;
+            if(other.info.destination != sector) continue;
+
+            other.info.destination = null;
+            other.info.refreshImportRates(sector.planet);
+            other.saveInfo();
+        }
+
         if(sector.preset != null){
             sector.preset.clearUnlock();
         }
@@ -1576,10 +1586,22 @@ public class SectorService{
         //"All maps must have a core"; put one down before anything else touches the world
         ensureCoreExists(sector);
 
+        //vanilla's generator refuses to produce a core-less map ("All maps must have a core"). Continuing
+        //instead wrote one to disk, and every later entry had to repair it again before it could be played.
+        if(state.rules.defaultTeam.core() == null){
+            logic.reset();
+            throw new CampaignException(I18n.get("campaign.error.no-core", sector.name()));
+        }
+
         //the launch loadout is placed before the world runs, exactly where vanilla generation puts it
         //(FileMapGenerator#placeLaunchLoadout). Placing it afterwards left logic blocks, item links and
         //power graphs uninitialised, which is what broke an entire map.
         if(origin != null) applyCoreBlueprint(sector, origin);
+
+        //vanilla Control#playNewSector fires this right before logic.play(). Only the load path used to
+        //send it, so a generated sector kept whatever rules the map carried (CampaignHooks#applyLogicRules
+        //re-enables world processors from here).
+        Events.fire(new RulesLoadEvent(state.rules));
 
         logic.play();
 
@@ -1588,6 +1610,8 @@ public class SectorService{
 
         saveSector(sector);
         Events.fire(new SectorLaunchEvent(sector));
+        //also part of vanilla Control#playNewSector; scripts and mods hook this to run per new game
+        Events.fire(Trigger.newGame);
 
         Log.info("[CampaignServer] " + I18n.get("campaign.log.sector-started", sector.name(), sector.id));
     }
@@ -1842,6 +1866,10 @@ public class SectorService{
     /** @return whether the playing sector was saved successfully. */
     public static boolean saveCurrent(){
         Sector sector = current();
+        //clearSectorOnLose deletes the file and the SectorInfo when the sector falls; saving afterwards
+        //recreated both, so the loss never stuck. The autosave and the shutdown hook already guard on
+        //this, the sector switch did not.
+        if(mindustry.Vars.state.gameOver) return false;
         return sector != null && saveSector(sector);
     }
 

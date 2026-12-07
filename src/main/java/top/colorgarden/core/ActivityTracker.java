@@ -32,6 +32,8 @@ public class ActivityTracker{
         //pause as activity instead of marking the whole server AFK
         if(mindustry.Vars.state.isPaused() || !mindustry.Vars.state.isGame()){
             for(Player player : idle.keys()) idle.put(player, 0f);
+            //players that left during the pause must not linger until the simulation resumes
+            dropStale();
             return;
         }
 
@@ -56,8 +58,15 @@ public class ActivityTracker{
             }
         }
 
-        //drop players that left
-        arc.struct.Seq<Player> stale = new arc.struct.Seq<>();
+        dropStale();
+    }
+
+    /** Reused between calls: this runs every tick and used to allocate a fresh Seq each time. */
+    private static final arc.struct.Seq<Player> stale = new arc.struct.Seq<>();
+
+    /** Drops players that left, from both maps. */
+    private static void dropStale(){
+        stale.clear();
         for(Player player : last.keys()){
             if(player == null || !player.isAdded()) stale.add(player);
         }
@@ -65,6 +74,7 @@ public class ActivityTracker{
             last.remove(player);
             idle.remove(player, 0f);
         }
+        stale.clear();
     }
 
     /** @return whether this player has been idle long enough to be ignored for votes. */

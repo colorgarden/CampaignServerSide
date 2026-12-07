@@ -42,13 +42,29 @@ public class VoteMenu{
     /** Pages that only explain that nothing can be picked right now. */
     private static final arc.struct.ObjectMap<Player, ListState> emptyStates = new arc.struct.ObjectMap<>();
 
-    private static int votesId = -1;
-    private static int mainId = -1, listId = -1, confirmId = -1, voteId = -1, searchId = -1;
-    private static int difficultyId = -1, rulesId = -1;
-    private static int waveSkipId = -1, waveSkipInputId = -1;
+    private static final top.colorgarden.ui.PanelManager.Panel main =
+        top.colorgarden.ui.PanelManager.menu("vote.main", VoteMenu::onMain);
+    private static final top.colorgarden.ui.PanelManager.Panel list =
+        top.colorgarden.ui.PanelManager.menu("vote.list", VoteMenu::onList);
+    private static final top.colorgarden.ui.PanelManager.Panel confirm =
+        top.colorgarden.ui.PanelManager.menu("vote.confirm", VoteMenu::onConfirm);
+    private static final top.colorgarden.ui.PanelManager.Panel ballot =
+        top.colorgarden.ui.PanelManager.menu("vote.ballot", VoteMenu::onVote);
+    private static final top.colorgarden.ui.PanelManager.Panel search =
+        top.colorgarden.ui.PanelManager.input("vote.search", VoteMenu::onSearch);
+    private static final top.colorgarden.ui.PanelManager.Panel difficulty =
+        top.colorgarden.ui.PanelManager.menu("vote.difficulty", VoteMenu::onDifficulty);
+    private static final top.colorgarden.ui.PanelManager.Panel ruleMenu =
+        top.colorgarden.ui.PanelManager.menu("vote.rules", VoteMenu::onRules);
     /** Sub-menu that lists the tech tree roots so the player picks one instead of cycling. */
-    private static int treeId = -1;
-    private static boolean available;
+    private static final top.colorgarden.ui.PanelManager.Panel tree =
+        top.colorgarden.ui.PanelManager.menu("vote.tree", VoteMenu::onTreePick);
+    private static final top.colorgarden.ui.PanelManager.Panel runningList =
+        top.colorgarden.ui.PanelManager.menu("vote.running", VoteMenu::onVotes);
+    private static final top.colorgarden.ui.PanelManager.Panel waveSkip =
+        top.colorgarden.ui.PanelManager.menu("vote.wave-skip", VoteMenu::onWaveSkip);
+    private static final top.colorgarden.ui.PanelManager.Panel waveSkipInput =
+        top.colorgarden.ui.PanelManager.input("vote.wave-skip-input", VoteMenu::onWaveSkipInput);
 
     private static final ObjectMap<Player, ListState> listStates = new ObjectMap<>();
     private static final ObjectMap<Player, Pending> pending = new ObjectMap<>();
@@ -122,51 +138,17 @@ public class VoteMenu{
         return out;
     }
 
-    public static void init(){
-        try{
-            mainId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onMain(p, o)));
-            listId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onList(p, o)));
-            confirmId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onConfirm(p, o)));
-            voteId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onVote(p, o)));
-            searchId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onSearch(p, s)));
-            difficultyId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onDifficulty(p, o)));
-            rulesId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onRules(p, o)));
-            treeId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onTreePick(p, o)));
-            waveSkipId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onWaveSkip(p, o)));
-            waveSkipInputId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onWaveSkipInput(p, s)));
-            available = true;
-            Log.info("[CampaignServer] " + I18n.get("campaign.log.menu-ready"));
-        }catch(Throwable t){
-            available = false;
-            Log.warn("[CampaignServer] " + I18n.get("campaign.log.menu-unavailable", String.valueOf(t)));
-        }
-    }
-
-    public static boolean available(){
-        return available;
-    }
-
-    // ---------------------------------------------------------------- dialogs
-
     /** Opens the category picker. */
     public static void openMain(Player player){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
         CampaignVote.Vote vote = CampaignVote.active();
         String message = I18n.get("campaign.menu.main-message",
             vote == null ? I18n.get("campaign.vote.info-none") : CampaignVote.describe(vote));
 
-        //difficulty and the campaign rules live in /ca now, so the vote menu is the same for everyone
-        String[][] options = {
-            {I18n.get("campaign.menu.sector"), I18n.get("campaign.menu.research")},
-            {I18n.get("campaign.menu.planet"), I18n.get("campaign.menu.destination")},
-            {I18n.get("campaign.menu.redirect"), I18n.get("campaign.menu.pause")},
-            {I18n.get("campaign.menu.wave"), I18n.get("campaign.menu.abandon")},
-            {I18n.get("campaign.menu.info")},
-            {I18n.get("campaign.menu.close")}
-        };
-
-        Call.followUpMenu(player.con, mainId, I18n.get("campaign.menu.title"), message, options);
+        //labels and indices both come from the shared table, so the button the client shows and the
+        //branch that runs can never disagree
+        top.colorgarden.ui.PanelManager.show(player, main, I18n.get("campaign.menu.title"), message, top.colorgarden.ui.CampaignActions.vote().labels());
     }
 
     /** Pushes the ballot of every running vote to the players that still have to cast one. */
@@ -178,7 +160,7 @@ public class VoteMenu{
 
     /** Pushes one vote's ballot to everyone who has not voted on it yet. */
     public static void pushVote(CampaignVote.Vote vote){
-        if(!available || vote == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || vote == null) return;
 
         //idle players are not asked; their vote cannot be required anyway
         for(Player player : Groups.player){
@@ -201,7 +183,7 @@ public class VoteMenu{
     }
 
     private static void pushVoteToLocalized(Player player, CampaignVote.Vote vote){
-        if(!available || player == null || player.con == null || vote == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null || vote == null) return;
 
         if(!CampaignVote.activeVotes().contains(vote)) return;
 
@@ -220,13 +202,13 @@ public class VoteMenu{
             {I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")}
         };
 
-        Call.followUpMenu(player.con, voteId, I18n.get("campaign.menu.vote-title"), message, options);
+        top.colorgarden.ui.PanelManager.show(player, ballot, I18n.get("campaign.menu.vote-title"), message, options);
     }
 
     /** Closes the ballot for one player, right after they voted. */
     public static void hideVote(Player player){
         if(player != null) viewing.remove(player);
-        hide(player, voteId);
+        top.colorgarden.ui.PanelManager.hide(player, ballot);
     }
 
     /**
@@ -264,57 +246,65 @@ public class VoteMenu{
     /** Timestamp of the last ballot refresh, so the ticker runs once a second. */
     private static long lastBallotTick;
 
-    /** Closes the ballot on every client once the vote is over. */
-    public static void hideVote(){
-        if(!available) return;
+    /**
+     * Closes the ballot of one finished vote.
+     *
+     * <p>Every ballot shares the {@code voteId} dialog, so the old version cleared {@code viewing} and
+     * hid that id for everybody - which also closed the ballots of votes that were still running, and
+     * {@link #tick()} only redraws players that are still registered here. Those votes stayed invisible
+     * until someone clicked, so they could time out with the votes they already had.</p>
+     *
+     * @param finished the vote that just ended; entries pointing at other votes are left alone
+     */
+    public static void hideVote(@Nullable CampaignVote.Vote finished){
+        if(!top.colorgarden.ui.PanelManager.available()) return;
 
-        viewing.clear();
+        //collect first: removing while iterating the same map is not allowed
+        Seq<Player> closing = new Seq<>();
+        for(arc.struct.ObjectMap.Entry<Player, CampaignVote.Vote> entry : viewing){
+            if(entry.key == null) continue;
+            if(entry.value == null || entry.value == finished) closing.add(entry.key);
+        }
 
-        for(Player player : Groups.player){
-            if(player != null && player.con != null){
-                Call.hideFollowUpMenu(player.con, voteId);
-            }
+        for(Player player : closing){
+            viewing.remove(player);
+            top.colorgarden.ui.PanelManager.hide(player, ballot);
         }
     }
 
     // ---------------------------------------------------------------- click handlers
 
-    /** Closes one of our dialogs; in game the client never closes a follow-up menu by itself. */
-    private static void hide(Player player, int menuId){
-        if(player == null || player.con == null) return;
-        Call.hideFollowUpMenu(player.con, menuId);
-    }
 
     private static void onMain(Player player, int option){
         if(option < 0) return; //closed with back/ESC
 
-        //the close button is the last cell; admins have one extra row in front of it
-        int close = 9;
-        if(option == close){
-            hide(player, mainId);
+        //the index is resolved through the same table that produced the labels
+        top.colorgarden.ui.CampaignActions.Do action = top.colorgarden.ui.CampaignActions.vote().at(option);
+        if(action == null || action == top.colorgarden.ui.CampaignActions.Do.close){
+            top.colorgarden.ui.PanelManager.hide(player, main);
             return;
         }
 
-        switch(option){
-            case 0 -> showList(player, CampaignVote.Kind.sector, "", 0);
-            case 1 -> showList(player, CampaignVote.Kind.research, "", 0);
-            case 2 -> showList(player, CampaignVote.Kind.planet, "", 0);
-            case 3 -> showList(player, CampaignVote.Kind.destination, "", 0);
-            case 4 -> askConfirm(player, CampaignVote.Kind.redirect, "",
+        switch(action){
+            case sector -> showList(player, CampaignVote.Kind.sector, "", 0);
+            case research -> showList(player, CampaignVote.Kind.research, "", 0);
+            case planet -> showList(player, CampaignVote.Kind.planet, "", 0);
+            case destination -> showList(player, CampaignVote.Kind.destination, "", 0);
+            case redirect -> askConfirm(player, CampaignVote.Kind.redirect, "",
                 I18n.get("campaign.menu.redirect"));
-            case 5 -> {
+            case pause -> {
                 mindustry.core.GameState state = mindustry.Vars.state;
                 String label = I18n.get(state.isPaused() ? "campaign.pause.resume" : "campaign.pause.pause");
                 askConfirm(player, CampaignVote.Kind.pause, "", label);
             }
-            case 6 -> {
+            case wave -> {
                 if(!mindustry.Vars.state.isGame()){
                     player.sendMessage(I18n.get("campaign.msg.not-playing"));
                 }else{
                     openWaveSkip(player);
                 }
             }
-            case 7 -> {
+            case abandon -> {
                 mindustry.type.Sector current = top.colorgarden.core.SectorService.current();
                 if(current == null){
                     player.sendMessage(I18n.get("campaign.msg.not-playing"));
@@ -322,16 +312,16 @@ public class VoteMenu{
                     askConfirm(player, CampaignVote.Kind.abandon, "", I18n.get("campaign.vote.abandon-label", current.name()));
                 }
             }
-            case 8 -> openVotes(player);
-            default -> hide(player, mainId);
+            case info -> openVotes(player);
+            default -> top.colorgarden.ui.PanelManager.hide(player, main);
         }
     }
 
     /** Admin only: the vanilla difficulty picker. */
     private static void openDifficulty(Player player){
-        if(!available || player == null || player.con == null || !player.admin) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null || !player.admin) return;
 
-        hide(player, mainId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         Seq<String[]> rows = new Seq<>();
         String[] labels = new String[mindustry.game.Difficulty.all.length];
@@ -344,7 +334,7 @@ public class VoteMenu{
         String message = I18n.get("campaign.difficulty.current",
             I18n.get("campaign.difficulty." + top.colorgarden.core.SectorService.difficulty().name()));
 
-        Call.followUpMenu(player.con, difficultyId, I18n.get("campaign.menu.difficulty"), message,
+        top.colorgarden.ui.PanelManager.show(player, difficulty, I18n.get("campaign.menu.difficulty"), message,
             rows.toArray(String[].class));
     }
 
@@ -359,18 +349,18 @@ public class VoteMenu{
             }
             openDifficulty(player);
         }else if(option == count){
-            hide(player, difficultyId);
+            top.colorgarden.ui.PanelManager.hide(player, difficulty);
             openMain(player);
         }else{
-            hide(player, difficultyId);
+            top.colorgarden.ui.PanelManager.hide(player, difficulty);
         }
     }
 
     /** Admin only: the vanilla campaign rule toggles. */
     private static void openRules(Player player){
-        if(!available || player == null || player.con == null || !player.admin) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null || !player.admin) return;
 
-        hide(player, mainId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         String[] rules = {"invasion", "fog", "hidespawns", "randomwaveai", "rtsai", "pausedisabled"};
         Seq<String[]> rows = new Seq<>();
@@ -379,7 +369,7 @@ public class VoteMenu{
         rows.add(new String[]{toggleLabel(rules[4]), toggleLabel(rules[5])});
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, rulesId, I18n.get("campaign.rule.header"), "",
+        top.colorgarden.ui.PanelManager.show(player, ruleMenu, I18n.get("campaign.rule.header"), "",
             rows.toArray(String[].class));
     }
 
@@ -398,10 +388,10 @@ public class VoteMenu{
             top.colorgarden.core.SectorService.toggleRule(rules[option], null);
             openRules(player);
         }else if(option == rules.length){
-            hide(player, rulesId);
+            top.colorgarden.ui.PanelManager.hide(player, ruleMenu);
             openMain(player);
         }else{
-            hide(player, rulesId);
+            top.colorgarden.ui.PanelManager.hide(player, ruleMenu);
         }
     }
 
@@ -426,10 +416,10 @@ public class VoteMenu{
      */
     private static void showList(Player player, CampaignVote.Kind kind, String query, int page, boolean showAll,
                                  @Nullable mindustry.content.TechTree.TechNode tree, @Nullable mindustry.type.Planet planet){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
         //the category picker stays open underneath otherwise
-        hide(player, mainId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         boolean numbered = kind == CampaignVote.Kind.sector && numberedView.get(player, false);
         Seq<String> found = CampaignVote.search(kind, query, 200, showAll, numbered, tree, planet);
@@ -498,7 +488,7 @@ public class VoteMenu{
             I18n.get("campaign.vote.kind." + kind.name()),
             I18n.get(showAll ? "campaign.menu.mode-all" : "campaign.menu.mode-ready"));
 
-        Call.followUpMenu(player.con, listId, I18n.get("campaign.menu.list-title"), message,
+        top.colorgarden.ui.PanelManager.show(player, list, I18n.get("campaign.menu.list-title"), message,
             rows.toArray(String[].class));
     }
 
@@ -512,10 +502,10 @@ public class VoteMenu{
      * select, and an extra "all trees" entry made the list harder to reason about.</p>
      */
     private static void openTreePick(Player player, ListState state){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
-        hide(player, listId);
-        hide(player, treeId);
+        top.colorgarden.ui.PanelManager.hide(player, list);
+        top.colorgarden.ui.PanelManager.hide(player, tree);
 
         Seq<mindustry.content.TechTree.TechNode> roots = mindustry.content.TechTree.roots;
 
@@ -528,7 +518,7 @@ public class VoteMenu{
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
         treePickStates.put(player, state);
-        Call.followUpMenu(player.con, treeId, I18n.get("campaign.menu.tech-tree-title"),
+        top.colorgarden.ui.PanelManager.show(player, tree, I18n.get("campaign.menu.tech-tree-title"),
             I18n.get("campaign.menu.tech-tree-message"), rows.toArray(String[].class));
     }
 
@@ -537,23 +527,23 @@ public class VoteMenu{
 
         ListState state = treePickStates.get(player);
         if(state == null){
-            hide(player, treeId);
+            top.colorgarden.ui.PanelManager.hide(player, tree);
             return;
         }
 
         Seq<mindustry.content.TechTree.TechNode> roots = mindustry.content.TechTree.roots;
         if(option < roots.size){
             treePickStates.remove(player);
-            hide(player, treeId);
+            top.colorgarden.ui.PanelManager.hide(player, tree);
             showList(player, state.kind, state.query, 0, state.showAll, roots.get(option));
         }else if(option == roots.size){
             treePickStates.remove(player);
-            hide(player, treeId);
+            top.colorgarden.ui.PanelManager.hide(player, tree);
             //back returns to the list it came from, keeping the current tree filter
             showList(player, state.kind, state.query, state.page, state.showAll, state.tree);
         }else{
             treePickStates.remove(player);
-            hide(player, treeId);
+            top.colorgarden.ui.PanelManager.hide(player, tree);
             listStates.remove(player);
         }
     }
@@ -569,8 +559,8 @@ public class VoteMenu{
 
     /** @return a page that says there is nothing to pick, keeping the filters usable. */
     private static void showEmpty(Player player, CampaignVote.Kind kind, String query, boolean showAll, boolean numbered){
-        hide(player, mainId);
-        hide(player, listId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
+        top.colorgarden.ui.PanelManager.hide(player, list);
 
         ListState state = new ListState();
         state.kind = kind;
@@ -585,7 +575,7 @@ public class VoteMenu{
         rows.add(new String[]{I18n.get(showAll ? "campaign.menu.show-ready" : "campaign.menu.show-all")});
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, listId, I18n.get("campaign.menu.list-title"),
+        top.colorgarden.ui.PanelManager.show(player, list, I18n.get("campaign.menu.list-title"),
             I18n.get(showAll ? "campaign.menu.mode-all" : "campaign.menu.mode-ready"), rows.toArray(String[].class));
     }
 
@@ -602,12 +592,12 @@ public class VoteMenu{
             }
             case 2 -> {
                 emptyStates.remove(player);
-                hide(player, listId);
+                top.colorgarden.ui.PanelManager.hide(player, list);
                 openMain(player);
             }
             default -> {
                 emptyStates.remove(player);
-                hide(player, listId);
+                top.colorgarden.ui.PanelManager.hide(player, list);
             }
         }
 
@@ -654,7 +644,7 @@ public class VoteMenu{
                 return;
             }
 
-            hide(player, listId);
+            top.colorgarden.ui.PanelManager.hide(player, list);
 
             //every vote asks once more before it starts
             askConfirm(player, state.kind, target, label);
@@ -676,24 +666,24 @@ public class VoteMenu{
         }else if(option == shown + extra + treeOffset + 1){
             showList(player, state.kind, state.query, state.page + 1, state.showAll, state.tree);
         }else if(option == shown + extra + treeOffset + 2){
-            Call.textInput(player.con, searchId, I18n.get("campaign.menu.search-title"),
+            top.colorgarden.ui.PanelManager.ask(player, search, I18n.get("campaign.menu.search-title"),
                 I18n.get("campaign.menu.search-message"), 32, state.query, false);
         }else if(option == shown + extra + treeOffset + 3){
             showList(player, state.kind, state.query, 0, !state.showAll, state.tree);
         }else if(option == shown + extra + treeOffset + 4){
-            hide(player, listId);
+            top.colorgarden.ui.PanelManager.hide(player, list);
             openMain(player);
         }else{
-            hide(player, listId);
+            top.colorgarden.ui.PanelManager.hide(player, list);
             listStates.remove(player);
         }
     }
 
     private static void askConfirm(Player player, CampaignVote.Kind kind, String target, String label){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
-        hide(player, mainId);
-        hide(player, listId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
+        top.colorgarden.ui.PanelManager.hide(player, list);
 
         Pending entry = new Pending();
         entry.kind = kind;
@@ -719,14 +709,14 @@ public class VoteMenu{
             {I18n.get("campaign.menu.confirm"), I18n.get("campaign.menu.cancel")}
         };
 
-        Call.followUpMenu(player.con, confirmId, I18n.get("campaign.menu.confirm-title"), message, options);
+        top.colorgarden.ui.PanelManager.show(player, confirm, I18n.get("campaign.menu.confirm-title"), message, options);
     }
 
     private static void onConfirm(Player player, int option){
         if(option < 0) return; //closed with back/ESC
 
         Pending entry = pending.remove(player);
-        hide(player, confirmId);
+        top.colorgarden.ui.PanelManager.hide(player, confirm);
 
         if(entry == null) return;
 
@@ -768,7 +758,7 @@ public class VoteMenu{
         //the vote may have been settled or cancelled while the ballot was on screen
         if(vote == null || !CampaignVote.activeVotes().contains(vote)){
             viewing.remove(player);
-            hide(player, voteId);
+            top.colorgarden.ui.PanelManager.hide(player, ballot);
             player.sendMessage(I18n.get("campaign.vote.no-vote"));
             return;
         }
@@ -778,31 +768,31 @@ public class VoteMenu{
             if(problem != null) player.sendMessage("[scarlet]" + problem);
 
             viewing.remove(player);
-            hide(player, voteId);
+            top.colorgarden.ui.PanelManager.hide(player, ballot);
             return;
         }
 
         if(option == 3){
             //back to the running-vote list
             viewing.remove(player);
-            hide(player, voteId);
+            top.colorgarden.ui.PanelManager.hide(player, ballot);
             openVotes(player);
             return;
         }
 
         viewing.remove(player);
-        hide(player, voteId);
+        top.colorgarden.ui.PanelManager.hide(player, ballot);
     }
 
     // ---------------------------------------------------------------- running votes
 
     /** Opens the list of running votes; the list is rebuilt on every click so settled ones vanish. */
     private static void openVotes(Player player){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
         Seq<CampaignVote.Vote> running = CampaignVote.activeVotes();
         if(running.isEmpty()){
-            hide(player, mainId);
+            top.colorgarden.ui.PanelManager.hide(player, main);
             player.sendMessage(I18n.get("campaign.vote.info-none"));
             return;
         }
@@ -814,8 +804,8 @@ public class VoteMenu{
         }
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        hide(player, mainId);
-        Call.followUpMenu(player.con, votesId, I18n.get("campaign.menu.vote-list-title"),
+        top.colorgarden.ui.PanelManager.hide(player, main);
+        top.colorgarden.ui.PanelManager.show(player, runningList, I18n.get("campaign.menu.vote-list-title"),
             I18n.get("campaign.menu.vote-list-hint"), rows.toArray(String[].class));
     }
 
@@ -824,7 +814,7 @@ public class VoteMenu{
 
         Seq<CampaignVote.Vote> running = CampaignVote.activeVotes();
         if(option >= running.size){
-            hide(player, votesId);
+            top.colorgarden.ui.PanelManager.hide(player, runningList);
             if(option == running.size) openMain(player);
             return;
         }
@@ -833,13 +823,13 @@ public class VoteMenu{
 
         //the list may be stale: the vote could have been settled or cancelled meanwhile
         if(!CampaignVote.activeVotes().contains(vote)){
-            hide(player, votesId);
+            top.colorgarden.ui.PanelManager.hide(player, runningList);
             openVotes(player);
             player.sendMessage(I18n.get("campaign.vote.no-vote"));
             return;
         }
 
-        hide(player, votesId);
+        top.colorgarden.ui.PanelManager.hide(player, runningList);
         pushVoteTo(player, vote);
     }
     private static void onSearch(Player player, String text){
@@ -866,6 +856,8 @@ public class VoteMenu{
         if(player == null) return;
         listStates.remove(player);
         pending.remove(player);
+        treePickStates.remove(player);
+        top.colorgarden.ui.PanelManager.forget(player);
     }
 
     // ---------------------------------------------------------------- wave skip count
@@ -875,10 +867,10 @@ public class VoteMenu{
 
     /** Asks how many waves to skip before the confirmation step. */
     private static void openWaveSkip(Player player){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
-        hide(player, mainId);
-        hide(player, waveSkipId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
+        top.colorgarden.ui.PanelManager.hide(player, waveSkip);
 
         Seq<String[]> rows = new Seq<>();
         for(int i = 0; i < waveSkipPresets.length; i += 2){
@@ -890,7 +882,7 @@ public class VoteMenu{
         rows.add(new String[]{I18n.get("campaign.wave.skip-custom")});
         rows.add(new String[]{I18n.get("campaign.menu.back"), I18n.get("campaign.menu.close")});
 
-        Call.followUpMenu(player.con, waveSkipId, I18n.get("campaign.wave.skipmenu-title"),
+        top.colorgarden.ui.PanelManager.show(player, waveSkip, I18n.get("campaign.wave.skipmenu-title"),
             I18n.get("campaign.wave.skipmenu-hint", mindustry.Vars.state.wave,
                 Math.min(top.colorgarden.command.CampaignCommands.MAX_SKIP_WAVES,
                     top.colorgarden.command.CampaignCommands.remainingWaves())),
@@ -900,24 +892,25 @@ public class VoteMenu{
     private static void onWaveSkip(Player player, int option){
         if(option < 0 || player == null || player.con == null) return;
 
-        int slots = (waveSkipPresets.length + 1) / 2 * 2;
-        if(option < slots && option < waveSkipPresets.length){
+        //one button per preset; padding to a full row shifted custom/back/close by one
+        int slots = waveSkipPresets.length;
+        if(option < slots){
             startWaveVote(player, waveSkipPresets[option]);
             return;
         }
 
         int rest = option - slots;
         if(rest == 0){
-            Call.textInput(player.con, waveSkipInputId, I18n.get("campaign.wave.skip-input-title"),
+            top.colorgarden.ui.PanelManager.ask(player, waveSkipInput, I18n.get("campaign.wave.skip-input-title"),
                 I18n.get("campaign.wave.skip-input-message",
                     Math.min(top.colorgarden.command.CampaignCommands.MAX_SKIP_WAVES,
                         top.colorgarden.command.CampaignCommands.remainingWaves())),
                 3, "1", false);
         }else if(rest == 1){
-            hide(player, waveSkipId);
+            top.colorgarden.ui.PanelManager.hide(player, waveSkip);
             openMain(player);
         }else{
-            hide(player, waveSkipId);
+            top.colorgarden.ui.PanelManager.hide(player, waveSkip);
         }
     }
 
@@ -937,7 +930,7 @@ public class VoteMenu{
     /** Confirms a wave vote carrying the chosen count. */
     private static void startWaveVote(Player player, int count){
         int waves = top.colorgarden.command.CampaignCommands.clampWaveCount(count);
-        hide(player, waveSkipId);
+        top.colorgarden.ui.PanelManager.hide(player, waveSkip);
         askConfirm(player, CampaignVote.Kind.wave, String.valueOf(waves),
             I18n.get("campaign.wave.skip-label", waves));
     }}

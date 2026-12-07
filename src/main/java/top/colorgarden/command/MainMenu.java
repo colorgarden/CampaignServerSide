@@ -18,26 +18,11 @@ import top.colorgarden.vote.VoteMenu;
  * {@code followUpMenu} without any client-side mod.</p>
  */
 public class MainMenu{
-    private static int mainId = -1;
-    private static boolean available;
-
-    public static void init(){
-        try{
-            mainId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onMain(p, o)));
-            available = true;
-        }catch(Throwable t){
-            available = false;
-            Log.warn("[CampaignServer] " + I18n.get("campaign.log.menu-unavailable", String.valueOf(t)));
-        }
-    }
-
-    public static boolean available(){
-        return available;
-    }
+    private static final top.colorgarden.ui.PanelManager.Panel main = top.colorgarden.ui.PanelManager.menu("main.hub", MainMenu::onMain);
 
     /** Opens the hub for one player, in that player's language. */
     public static void openMain(Player player){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
         I18n.withLocale(I18n.localeOf(player), () -> {
             String[][] options = {
@@ -45,8 +30,7 @@ public class MainMenu{
                 {I18n.get("campaign.main.sectors"), I18n.get("campaign.main.close")}
             };
 
-            Call.followUpMenu(player.con, mainId, I18n.get("campaign.main.title"),
-                currentSectorLine(), options);
+            top.colorgarden.ui.PanelManager.show(player, main, I18n.get("campaign.main.title"), currentSectorLine(), options);
         });
     }
 
@@ -64,7 +48,7 @@ public class MainMenu{
 
         //followUpMenu stacks on the client instead of replacing, so the hub has to be closed before a
         //sub-panel opens, otherwise both stay visible underneath each other
-        Call.hideFollowUpMenu(player.con, mainId);
+        top.colorgarden.ui.PanelManager.hide(player, main);
 
         switch(option){
             case 0 -> VoteMenu.openMain(player);
@@ -84,6 +68,6 @@ public class MainMenu{
 
     /** Closes the hub; other panels call this when returning to nothing. */
     public static void hide(Player player){
-        if(player != null && player.con != null) Call.hideFollowUpMenu(player.con, mainId);
+        if(player != null && player.con != null) top.colorgarden.ui.PanelManager.hide(player, main);
     }
 }

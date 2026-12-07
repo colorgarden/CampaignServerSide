@@ -30,8 +30,9 @@ public class SectorPanel{
     /** Same page size as the vote picker: six rows. */
     private static final int perPage = 6;
 
-    private static int listId = -1, detailId = -1, searchId = -1;
-    private static boolean available;
+    private static final top.colorgarden.ui.PanelManager.Panel list = top.colorgarden.ui.PanelManager.menu("sectors.list", SectorPanel::onList);
+    private static final top.colorgarden.ui.PanelManager.Panel detail = top.colorgarden.ui.PanelManager.menu("sectors.detail", SectorPanel::onDetail);
+    private static final top.colorgarden.ui.PanelManager.Panel search = top.colorgarden.ui.PanelManager.input("sectors.search", SectorPanel::onSearch);
 
     /** Sector currently browsed per player, so the detail page knows what to render. */
     private static final ObjectMap<Player, Sector> viewing = new ObjectMap<>();
@@ -40,23 +41,24 @@ public class SectorPanel{
     /** Per player: whether numbered sectors are listed, same as the vote picker. */
     private static final ObjectMap<Player, Boolean> numberedView = new ObjectMap<>();
 
+    /**
+     * Drops every per-player entry this panel keeps; called when the player leaves.
+     *
+     * <p>The maps are keyed by the live {@code Player} instance, so anything left behind pins that object
+     * for as long as the server runs.</p>
+     */
+    public static void forget(Player player){
+        if(player == null) return;
+        viewing.remove(player);
+        listStates.remove(player);
+        numberedView.remove(player);
+    }
+
     private static class ListState{
         int page;
         boolean showAll, numbered;
         String query = "";
         Seq<Sector> entries = new Seq<>();
-    }
-
-    public static void init(){
-        try{
-            listId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onList(p, o)));
-            detailId = Menus.registerMenu((p, o) -> I18n.withLocale(I18n.localeOf(p), () -> onDetail(p, o)));
-            searchId = Menus.registerTextInput((p, s) -> I18n.withLocale(I18n.localeOf(p), () -> onSearch(p, s)));
-            available = true;
-        }catch(Throwable t){
-            available = false;
-            Log.warn("[CampaignServer] " + I18n.get("campaign.log.menu-unavailable", String.valueOf(t)));
-        }
     }
 
     public static void openMain(Player player){
@@ -104,11 +106,11 @@ public class SectorPanel{
     }
 
     private static void openList(Player player, String query, int page, boolean showAll){
-        if(!available || player == null || player.con == null) return;
+        if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
         //a followUpMenu does not replace the previous one on the client, it stacks, so the page we
         //came from has to be closed explicitly
-        Call.hideFollowUpMenu(player.con, detailId);
+        top.colorgarden.ui.PanelManager.hide(player, detail);
 
         boolean numbered = numberedView.get(player, false);
         Seq<Sector> found = candidates(query, showAll, numbered);
@@ -143,7 +145,7 @@ public class SectorPanel{
             I18n.get("campaign.vote.kind.sector"),
             I18n.get(showAll ? "campaign.menu.mode-all" : "campaign.menu.mode-ready"));
 
-        Call.followUpMenu(player.con, listId, I18n.get("campaign.menu.list-title"), message,
+        top.colorgarden.ui.PanelManager.show(player, list, I18n.get("campaign.menu.list-title"), message,
             rows.toArray(String[].class));
     }
 
@@ -170,17 +172,17 @@ public class SectorPanel{
         }else if(option == base + 2){
             openList(player, state.query, state.page + 1, state.showAll);
         }else if(option == base + 3){
-            Call.textInput(player.con, searchId, I18n.get("campaign.menu.search-title"),
+            top.colorgarden.ui.PanelManager.ask(player, search, I18n.get("campaign.menu.search-title"),
                 I18n.get("campaign.menu.search-message"), 32, state.query, false);
         }else if(option == base + 4){
             openList(player, state.query, 0, !state.showAll);
         }else if(option == base + 5){
             //followUpMenu stacks on the client instead of replacing, so the browser has to be closed
             //before the hub is reopened - otherwise both dialogs stay on screen
-            Call.hideFollowUpMenu(player.con, listId);
+            top.colorgarden.ui.PanelManager.hide(player, list);
             MainMenu.openMain(player);
         }else{
-            Call.hideFollowUpMenu(player.con, listId);
+            top.colorgarden.ui.PanelManager.hide(player, list);
         }
     }
 
@@ -229,7 +231,7 @@ public class SectorPanel{
         if(sector == null || player == null || player.con == null) return;
 
         //see openList: the list must be closed, otherwise both pages render on top of each other
-        Call.hideFollowUpMenu(player.con, listId);
+        top.colorgarden.ui.PanelManager.hide(player, list);
 
         viewing.put(player, sector);
         String[][] options = {
@@ -237,7 +239,7 @@ public class SectorPanel{
             {I18n.get("campaign.sector.back"), I18n.get("campaign.menu.close")}
         };
 
-        Call.followUpMenu(player.con, detailId, I18n.get("campaign.sector.detail-title", sector.name()),
+        top.colorgarden.ui.PanelManager.show(player, detail, I18n.get("campaign.sector.detail-title", sector.name()),
             detail(sector), options);
     }
 
@@ -260,7 +262,7 @@ public class SectorPanel{
                 state != null && state.showAll);
         }else{
             viewing.remove(player);
-            Call.hideFollowUpMenu(player.con, detailId);
+            top.colorgarden.ui.PanelManager.hide(player, detail);
         }
     }
 

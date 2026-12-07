@@ -238,7 +238,16 @@ public class CampaignConfig{
             save();
         }
 
-        if(data.voteTimeout < 0f) data.voteTimeout = 0f;
+        //NaN compares false against every bound, so a "/ca vote window NaN" used to survive the clamps,
+        //make endsAt immediate and then get persisted
+        if(!Float.isFinite(data.voteTimeout) || data.voteTimeout < 0f) data.voteTimeout = 0f;
+        if(!Float.isFinite(data.voteDuration) || data.voteDuration < 0f) data.voteDuration = 60f;
+        if(!Float.isFinite(data.voteCooldown) || data.voteCooldown < 0f) data.voteCooldown = 0f;
+        if(!Float.isFinite(data.votePercent) || data.votePercent <= 0f || data.votePercent > 1f){
+            data.votePercent = Math.min(1f, Math.max(0.05f, 0.6f));
+        }
+        if(!Float.isFinite(data.votePushSeconds) || data.votePushSeconds < 0f) data.votePushSeconds = 0f;
+        if(!Float.isFinite(data.autosaveSeconds)) data.autosaveSeconds = 300f;
         if(!"veto".equalsIgnoreCase(data.voteDecision) && !"majority".equalsIgnoreCase(data.voteDecision)){
             data.voteDecision = "threshold";
         }else{
@@ -268,7 +277,35 @@ public class CampaignConfig{
 
         try{
             target.parent().mkdirs();
-            target.writeString(writer.prettyPrint(data));
+
+            //the plugin owns only planet/sector; everything else belongs to the file. Read it back and
+            //keep its values, otherwise an option edited while the server runs was silently reverted on
+            //the next sector switch (this method's own contract, previously not implemented).
+            CampaignConfig merged = null;
+            if(target.exists()){
+                try{
+                    merged = JsonIO.read(CampaignConfig.class, target.readString());
+                }catch(Throwable ignored){
+                    //a broken file is replaced by the in-memory settings instead of being merged
+                    merged = null;
+                }
+            }
+
+            if(merged != null){
+                merged.planet = data.planet;
+                merged.sector = data.sector;
+            }
+
+            CampaignConfig out = merged != null ? merged : data;
+
+            //write aside and move into place: writeString truncates in place, so a shutdown in the middle
+            //of the write left a half-written file that then loaded as defaults
+            Fi temp = target.parent().child(target.name() + ".tmp");
+            temp.writeString(writer.prettyPrint(out));
+            if(target.exists()){
+                target.copyTo(target.parent().child(target.name() + ".bak"));
+            }
+            temp.moveTo(target);
         }catch(Throwable t){
             Log.warn("[CampaignServer] " + I18n.get("campaign.log.config-write-failed", target.path()));
         }

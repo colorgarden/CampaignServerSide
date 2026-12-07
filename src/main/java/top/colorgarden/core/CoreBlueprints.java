@@ -61,6 +61,39 @@ public class CoreBlueprints{
             return !singleCore && slug != null;
         }
 
+        /**
+         * @return the blocks this blueprint places that are not unlocked in the campaign yet.
+         *
+         * <p>An uploaded schematic may name content the server has never researched; launching it would
+         * place blocks nobody is supposed to own. The check reads the live unlock state, so it follows
+         * the research progress instead of whatever the uploader had unlocked.</p>
+         */
+        public Seq<mindustry.world.Block> lockedBlocks(){
+            Seq<mindustry.world.Block> out = new Seq<>();
+            for(Schematic.Stile tile : schematic.tiles){
+                mindustry.world.Block block = tile.block;
+                if(block == null || block == mindustry.content.Blocks.air) continue;
+                if(block.unlocked()) continue;
+                if(!out.contains(block)) out.add(block);
+            }
+            return out;
+        }
+
+        /** @return true when every block of this blueprint is unlocked and it may be launched. */
+        public boolean usable(){
+            return lockedBlocks().isEmpty();
+        }
+
+        /** @return the locked block names, comma separated, for messages. */
+        public String lockedNames(){
+            StringBuilder out = new StringBuilder();
+            for(mindustry.world.Block block : lockedBlocks()){
+                if(out.length() > 0) out.append(", ");
+                out.append(block.localizedName);
+            }
+            return out.toString();
+        }
+
         public String describe(){
             return name + " [" + schematic.width + "x" + schematic.height + "]";
         }
@@ -98,7 +131,11 @@ public class CoreBlueprints{
 
         try{
             Fi legacy = dataDirectory.child("campaign").child("blueprints");
-            if(legacy.exists() && dir.list().length == 0){
+            Fi marker = legacy.child("migrated.flag");
+            //the source files are copied, never moved, so without a marker an empty per-planet folder
+            //would pull every deleted blueprint back in on the next call - and the first visit to a
+            //second planet would import the first planet's cores as well
+            if(legacy.exists() && !marker.exists() && dir.list().length == 0){
                 int copied = 0;
                 for(Fi file : legacy.list()){
                     if(file.isDirectory() || !file.extension().equals("msch")) continue;
@@ -107,6 +144,7 @@ public class CoreBlueprints{
                     if(sidecar.exists()) sidecar.copyTo(dir);
                     copied ++;
                 }
+                marker.writeString("migrated " + copied, false, "UTF-8");
                 if(copied > 0){
                     Log.info("[CampaignServer] migrated @ blueprint(s) into '@'", copied, planetKey(planet));
                 }
@@ -257,7 +295,18 @@ public class CoreBlueprints{
         if(selected.isEmpty()) return null;
 
         for(Entry entry : all){
-            if(entry.name.equals(selected)) return entry;
+            if(entry.name.equals(selected) && entry.usable()) return entry;
+        }
+
+        //the remembered blueprint is gone, or it needs content that is not unlocked any more. Fall back
+        //to the first usable entry - the generated single-core presets come first and are always legal -
+        //and remember it so the launch dialog never keeps offering something unbuildable.
+        for(Entry entry : all){
+            if(entry.usable()){
+                select(entry.name);
+                Log.warn("[CampaignServer] blueprint '@' is not usable, falling back to '@'", selected, entry.name);
+                return entry;
+            }
         }
 
         return null;
@@ -337,13 +386,9 @@ public class CoreBlueprints{
             return I18n.get("campaign.core.too-big", schematic.width, schematic.height, maxSize);
         }
 
-        for(Schematic.Stile tile : schematic.tiles){
-            if(tile.block == null || tile.block == mindustry.content.Blocks.air) continue;
-            if(!tile.block.unlocked()){
-                return I18n.get("campaign.core.locked", tile.block.localizedName);
-            }
-        }
-
+        //a blueprint that names content which is not unlocked yet is stored, but the picker marks it and
+        //refuses to select it until the campaign researches the blocks - refusing the upload outright
+        //would hide the fact that the file exists at all
         return null;
     }
 

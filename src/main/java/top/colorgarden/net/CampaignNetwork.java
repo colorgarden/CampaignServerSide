@@ -182,10 +182,35 @@ public class CampaignNetwork{
         Log.info("[CampaignServer] @ completed the campaign API handshake (client protocol @).", player.plainName(), packet.protocol);
     }
 
+    /**
+     * Entry point for API requests.
+     *
+     * <p>The dispatch below touches the world, the config and the vote system, so it can throw for
+     * reasons that have nothing to do with the request itself. Without this wrapper an exception escaped
+     * to {@code Net#handleServerReceived}, which only swallows {@code ValidateException}: the client got
+     * no reply at all and waited out the full timeout, and a second failure within two seconds made
+     * {@code ArcNetProvider} disconnect it.</p>
+     */
     public static void handleRequest(NetConnection con, CampaignRequestPacket packet){
         Player player = con.player;
         if(player == null) return;
 
+        try{
+            //every message this path builds must be in the caller's language, the same way every command
+            //and menu callback already wraps itself
+            I18n.withLocale(I18n.localeOf(player), () -> dispatchRequest(con, player, packet));
+        }catch(Throwable t){
+            Log.err("[CampaignServer] Campaign API request @ failed.", Integer.toString(packet.action), t);
+            try{
+                sendReply(con, packet.requestId, packet.action, false,
+                    I18n.get("campaign.api.error", Strings.getSimpleMessage(t)), "");
+            }catch(Throwable ignored){
+                //the connection is already gone; the log above is all that is left
+            }
+        }
+    }
+
+    private static void dispatchRequest(NetConnection con, Player player, CampaignRequestPacket packet){
         if(!allowRequest(con)){
             Log.debug("[CampaignServer] Dropping rate limited API call from @.", player.plainName());
             return;
