@@ -120,14 +120,39 @@ public class CampaignVote{
      *
      * @param query          empty to list the first entries
      * @param includeBlocked also list research that is still locked (with the missing prerequisite)
-     * @return up to {@code limit} {@code localized (id)} strings
+     * @return up to {@code limit} choices, each with its display label and its stable target
      */
-    public static Seq<String> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked){
+    public static Seq<Choice> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked){
         return search(kind, query, limit, includeBlocked, true);
     }
 
+    /**
+     * One pickable row.
+     *
+     * <p>The label is what the client shows and is fully localized, decorated with status and lock
+     * hints. The target is the stable handle the rest of the plugin resolves: a content name, a planet
+     * name, or {@code <planet>:<id>}. They are kept apart because the label used to be the only thing a
+     * click had to work from, so the panels parsed the id back out of localized text - which silently
+     * failed for every sector that had a status suffix appended, and for every sector of a planet other
+     * than the configured one.</p>
+     */
+    public static final class Choice{
+        public final String label;
+        public final String target;
+
+        public Choice(String label, String target){
+            this.label = label;
+            this.target = target;
+        }
+
+        @Override
+        public String toString(){
+            return label;
+        }
+    }
+
     /** @param includeNumbered also list sectors that have no preset (the "#175" entries). */
-    public static Seq<String> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked, boolean includeNumbered){
+    public static Seq<Choice> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked, boolean includeNumbered){
         return search(kind, query, limit, includeBlocked, includeNumbered, null, null);
     }
 
@@ -137,7 +162,7 @@ public class CampaignVote{
      *             vanilla research dialog lets the player switch between {@code TechTree.roots};
      *             this mirrors that.
      */
-    public static Seq<String> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked,
+    public static Seq<Choice> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked,
                                      boolean includeNumbered, @Nullable TechNode tree){
         return search(kind, query, limit, includeBlocked, includeNumbered, tree, null);
     }
@@ -147,9 +172,9 @@ public class CampaignVote{
      *                     played. The planet picker hands the chosen planet over this way, so a player
      *                     picks the planet first and the exact sector second.
      */
-    public static Seq<String> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked,
+    public static Seq<Choice> search(Kind kind, @Nullable String query, int limit, boolean includeBlocked,
                                      boolean includeNumbered, @Nullable TechNode tree, @Nullable Planet searchPlanet){
-        Seq<String> out = new Seq<>();
+        Seq<Choice> out = new Seq<>();
         String needle = query == null ? "" : query.trim().toLowerCase();
         CampaignConfig config = CampaignConfig.data();
 
@@ -166,7 +191,7 @@ public class CampaignVote{
                 if(config.enforceSectorUnlock && !planet.accessible) continue;
 
                 if(matches(planet.name, planet.localizedName, needle)){
-                    out.add(planet.localizedName);
+                    out.add(new Choice(planet.localizedName, planet.name));
                 }
                 if(out.size >= limit) break;
             }
@@ -199,9 +224,9 @@ public class CampaignVote{
                     String blocker = ResearchService.shortBlocker(content);
                     if(!blocker.isEmpty() && !includeBlocked) continue;
 
-                    out.add(blocker.isEmpty()
+                    out.add(new Choice(blocker.isEmpty()
                         ? I18n.content(content)
-                        : I18n.content(content) + " [scarlet]— " + blocker + "[]");
+                        : I18n.content(content) + " [scarlet]— " + blocker + "[]", content.name));
                 }
                 if(out.size >= limit) break;
             }
@@ -215,7 +240,8 @@ public class CampaignVote{
             for(Sector sector : current.planet.sectors){
                 if(sector == null || sector == current || !sector.hasBase()) continue;
                 if(matches(sector.name(), String.valueOf(sector.id), needle)){
-                    out.add(sector.name() + currentSuffix(sector) + " " + sectorStatus(sector));
+                    out.add(new Choice(sector.name() + currentSuffix(sector) + " " + sectorStatus(sector),
+                        sector.planet.name + ":" + sector.id));
                 }
                 if(out.size >= limit) break;
             }
@@ -241,7 +267,10 @@ public class CampaignVote{
 
             String label = numbered ? "#" + sector.id : I18n.content(preset);
             if(matches(preset.name, I18n.content(preset), needle) || matches(String.valueOf(sector.id), "", needle)){
-                out.add(label + currentSuffix(sector) + " " + sectorStatus(sector) + lockSuffix(sector));
+                //the planet is part of the target: the picker can list a planet other than the one
+                //being played, and "1" alone would resolve inside the wrong planet
+                out.add(new Choice(label + currentSuffix(sector) + " " + sectorStatus(sector) + lockSuffix(sector),
+                    sector.planet.name + ":" + sector.id));
             }
             if(out.size >= limit) break;
         }
@@ -253,7 +282,8 @@ public class CampaignVote{
             if(!includeBlocked && config.enforceSectorUnlock && !SectorService.canEnter(sector)) continue;
 
             if(matches(String.valueOf(sector.id), "", needle)){
-                out.add("#" + sector.id + currentSuffix(sector) + " " + sectorStatus(sector) + lockSuffix(sector));
+                out.add(new Choice("#" + sector.id + currentSuffix(sector) + " " + sectorStatus(sector) + lockSuffix(sector),
+                    sector.planet.name + ":" + sector.id));
             }
             if(out.size >= limit) break;
         }
@@ -293,14 +323,17 @@ public class CampaignVote{
     }
 
     /** @return only the targets that can be used right now. */
-    public static Seq<String> search(Kind kind, @Nullable String query, int limit){
+    public static Seq<Choice> search(Kind kind, @Nullable String query, int limit){
         return search(kind, query, limit, false);
     }
-
     /** @return a localized one-line "did you mean" hint, or "" when nothing is close. */
     public static String suggest(Kind kind, @Nullable String query){
-        Seq<String> found = search(kind, query, 4, false);
-        return found.isEmpty() ? "" : "\n" + I18n.get("campaign.vote.suggest", found.toString(", "));
+        Seq<Choice> found = search(kind, query, 4, false);
+        if(found.isEmpty()) return "";
+
+        Seq<String> labels = new Seq<>();
+        for(Choice choice : found) labels.add(choice.label);
+        return "\n" + I18n.get("campaign.vote.suggest", labels.toString(", "));
     }
 
     private static boolean matches(String name, String localized, String needle){

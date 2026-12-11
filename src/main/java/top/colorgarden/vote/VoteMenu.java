@@ -85,7 +85,7 @@ public class VoteMenu{
         mindustry.type.Planet planet;
         /** True when this state belongs to the "nothing to pick" page. */
         boolean placeholder;
-        Seq<String> entries = new Seq<>();
+        Seq<CampaignVote.Choice> entries = new Seq<>();
     }
 
     /** A target the player already picked and now has to confirm. */
@@ -422,7 +422,7 @@ public class VoteMenu{
         top.colorgarden.ui.PanelManager.hide(player, main);
 
         boolean numbered = kind == CampaignVote.Kind.sector && numberedView.get(player, false);
-        Seq<String> found = CampaignVote.search(kind, query, 200, showAll, numbered, tree, planet);
+        Seq<CampaignVote.Choice> found = CampaignVote.search(kind, query, 200, showAll, numbered, tree, planet);
         if(found.isEmpty()){
             //never close the menu here: the filters have to stay usable so the prerequisites of
             //locked entries can be inspected
@@ -454,13 +454,13 @@ public class VoteMenu{
         //the same (row-major), which is why onList can still index entries directly
         if(kind == CampaignVote.Kind.research){
             for(int i = start; i < end; i += 2){
-                String left = found.get(i);
-                String right = i + 1 < end ? found.get(i + 1) : "";
+                String left = found.get(i).label;
+                String right = i + 1 < end ? found.get(i + 1).label : "";
                 rows.add(right.isEmpty() ? new String[]{left} : new String[]{left, right});
             }
         }else{
             for(int i = start; i < end; i++){
-                rows.add(new String[]{found.get(i)});
+                rows.add(new String[]{found.get(i).label});
             }
         }
         //sector picker only: a per-player filter for the numbered sectors, like the ready/all switch
@@ -615,9 +615,10 @@ public class VoteMenu{
         int shown = Math.min(state.entries.size, start + size) - start;
 
         if(option < shown){
-            String label = state.entries.get(start + option);
-            //entries are "显示名 (id)"; the id inside the parentheses is what the resolver accepts
-            String target = inside(label);
+            CampaignVote.Choice choice = state.entries.get(start + option);
+            String label = choice.label;
+            //the target was produced by search() next to the label, so it never has to be parsed back
+            String target = choice.target;
 
             //planet picker: do not jump into the planet straight away. List its sectors so the player
             //picks the exact one - a planet's "last played" sector is often not the one they want, and a
@@ -837,18 +838,6 @@ public class VoteMenu{
         if(state == null) return;
 
         showList(player, state.kind, text == null ? "" : text.trim(), 0, state.showAll);
-    }
-
-    /** Extracts the id from a "显示名 (id)" entry produced by {@link CampaignVote#search}. */
-    private static String inside(String label){
-        int open = label.lastIndexOf('(');
-        int close = label.lastIndexOf(')');
-
-        if(open < 0 || close <= open) return label;
-        String inner = label.substring(open + 1, close).trim();
-
-        //sector entries carry "planet:id"; the resolver accepts that form too
-        return inner.isEmpty() ? label : inner;
     }
 
     /** Drops per-player state, e.g. when a player leaves. */

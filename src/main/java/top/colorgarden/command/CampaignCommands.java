@@ -350,11 +350,11 @@ public class CampaignCommands{
             boolean includeBlocked = args.length > 1 && args[1].contains("--all");
             CampaignVote.Kind kind = voteKind(kindArg);
             String query = args.length > 1 ? args[1].replace("--all", "").trim() : "";
-            Seq<String> found = CampaignVote.search(kind, query, 40, includeBlocked);
+            Seq<CampaignVote.Choice> found = CampaignVote.search(kind, query, 40, includeBlocked);
 
             info("campaign.vote.list-header", I18n.get("campaign.vote.kind." + kind.name()), found.size);
-            for(String entry : found){
-                infoRaw("  " + entry);
+            for(CampaignVote.Choice entry : found){
+                infoRaw("  " + entry.label);
             }
         });
 
@@ -1580,7 +1580,7 @@ public class CampaignCommands{
     }
 
     private static void showVoteTargets(Player player, CampaignVote.Kind kind, String query, boolean includeBlocked){
-        Seq<String> found = CampaignVote.search(kind, query, 20, includeBlocked);
+        Seq<CampaignVote.Choice> found = CampaignVote.search(kind, query, 20, includeBlocked);
 
         String kindName = I18n.get("campaign.vote.kind." + kind.name());
         if(found.isEmpty()){
@@ -1590,8 +1590,8 @@ public class CampaignCommands{
 
         StringBuilder builder = new StringBuilder(I18n.get("campaign.vote.list-header", kindName, found.size));
         if(includeBlocked) builder.append(I18n.get("campaign.vote.list-blocked-hint"));
-        for(String entry : found){
-            builder.append("\n[white]  ").append(entry);
+        for(CampaignVote.Choice entry : found){
+            builder.append("\n[white]  ").append(entry.label);
         }
         builder.append("\n").append(I18n.get("campaign.vote.list-footer", kind.name()));
         player.sendMessage(builder.toString());

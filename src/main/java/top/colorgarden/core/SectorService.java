@@ -1023,7 +1023,12 @@ public class SectorService{
 
         //save BEFORE the reloader starts: begin() resets the world, and a save after that is
         //silently skipped because the game is already in the menu state
-        if(previous != null && !(fresh && previous == sector)){
+        //
+        //deleteSaveData() nulls the slot when a loss wiped the sector on purpose (clearSectorOnLose);
+        //saving here would recreate exactly the file the loss handler removed. The check is on the slot
+        //rather than on state.gameOver because the loss handler itself saves the ruins of a sector that
+        //was NOT wiped, and a blanket game-over guard made that save fail.
+        if(previous != null && !(fresh && previous == sector) && (previous.save != null || previous.info.hasCore)){
             saveCurrent();
         }
 
@@ -1866,10 +1871,6 @@ public class SectorService{
     /** @return whether the playing sector was saved successfully. */
     public static boolean saveCurrent(){
         Sector sector = current();
-        //clearSectorOnLose deletes the file and the SectorInfo when the sector falls; saving afterwards
-        //recreated both, so the loss never stuck. The autosave and the shutdown hook already guard on
-        //this, the sector switch did not.
-        if(mindustry.Vars.state.gameOver) return false;
         return sector != null && saveSector(sector);
     }
 

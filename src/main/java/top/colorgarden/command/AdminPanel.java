@@ -63,7 +63,7 @@ public class AdminPanel{
         int page;
         /** True when locked/unavailable entries are listed as well. */
         boolean showAll;
-        Seq<String> entries = new Seq<>();
+        Seq<top.colorgarden.vote.CampaignVote.Choice> entries = new Seq<>();
     }
 
     private static final ObjectMap<Player, ListState> states = new ObjectMap<>();
@@ -152,7 +152,7 @@ public class AdminPanel{
         showEntries(player, purpose, entries(purpose, showAll), page, showAll);
     }
 
-    private static void showEntries(Player player, Purpose purpose, Seq<String> entries, int page, boolean showAll){
+    private static void showEntries(Player player, Purpose purpose, Seq<top.colorgarden.vote.CampaignVote.Choice> entries, int page, boolean showAll){
         if(!top.colorgarden.ui.PanelManager.available() || player == null || player.con == null) return;
 
         top.colorgarden.ui.PanelManager.hide(player, main);
@@ -177,13 +177,13 @@ public class AdminPanel{
         }else if(purpose == Purpose.research){
             //research can be long, so it is laid out two per row like the vote list
             for(int i = start; i < end; i += 2){
-                String left = entries.get(i);
-                String right = i + 1 < end ? entries.get(i + 1) : "";
+                String left = entries.get(i).label;
+                String right = i + 1 < end ? entries.get(i + 1).label : "";
                 rows.add(right.isEmpty() ? new String[]{left} : new String[]{left, right});
             }
         }else{
             for(int i = start; i < end; i++){
-                rows.add(new String[]{entries.get(i)});
+                rows.add(new String[]{entries.get(i).label});
             }
         }
 
@@ -200,8 +200,8 @@ public class AdminPanel{
             rows.toArray(String[].class));
     }
 
-    private static Seq<String> entries(Purpose purpose, boolean showAll){
-        Seq<String> out = new Seq<>();
+    private static Seq<top.colorgarden.vote.CampaignVote.Choice> entries(Purpose purpose, boolean showAll){
+        Seq<top.colorgarden.vote.CampaignVote.Choice> out = new Seq<>();
 
         switch(purpose){
             //research and sector use exactly the same source as the vote lists, so the only
@@ -214,7 +214,8 @@ public class AdminPanel{
                 for(Planet planet : SectorService.planets()){
                     if(planet == SectorService.planet()) continue;
                     if(SectorService.targetFor(planet) == null) continue;
-                    out.add(planet.localizedName + " (" + planet.name + ")");
+                    out.add(new top.colorgarden.vote.CampaignVote.Choice(
+                        planet.localizedName + " (" + planet.name + ")", planet.name));
                 }
             }
             case pad -> {
@@ -223,7 +224,9 @@ public class AdminPanel{
 
                 for(Sector sector : current.planet.sectors){
                     if(sector == null || sector == current || !sector.hasBase()) continue;
-                    out.add(sector.name() + " (" + current.planet.name + ":" + sector.id + ")");
+                    out.add(new top.colorgarden.vote.CampaignVote.Choice(
+                        sector.name() + " (" + current.planet.name + ":" + sector.id + ")",
+                        current.planet.name + ":" + sector.id));
                 }
             }
         }
@@ -243,7 +246,7 @@ public class AdminPanel{
         int filter = state.purpose == Purpose.research || state.purpose == Purpose.sector ? 1 : 0;
 
         if(option < shown){
-            act(player, state.purpose, inside(state.entries.get(start + option)));
+            act(player, state.purpose, state.entries.get(start + option).target);
             return;
         }
 
@@ -319,7 +322,7 @@ public class AdminPanel{
     private static void onSearch(Player player, String text){
         if(player == null || !player.admin) return;
 
-        Seq<String> entries = top.colorgarden.vote.CampaignVote.search(
+        Seq<top.colorgarden.vote.CampaignVote.Choice> entries = top.colorgarden.vote.CampaignVote.search(
             top.colorgarden.vote.CampaignVote.Kind.research, text == null ? "" : text.trim(), 40, false);
 
         showEntries(player, Purpose.research, entries, 0, false);
@@ -510,15 +513,6 @@ public class AdminPanel{
 
     // ---------------------------------------------------------------- helpers
 
-
-    private static String inside(String label){
-        int open = label.lastIndexOf('(');
-        int close = label.lastIndexOf(')');
-        if(open < 0 || close <= open) return label;
-
-        String inner = label.substring(open + 1, close).trim();
-        return inner.isEmpty() ? label : inner;
-    }
 
     /** Drops per-player state. */
     public static void forget(@Nullable Player player){
